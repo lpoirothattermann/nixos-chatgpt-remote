@@ -86,7 +86,7 @@ in
   fonts.enableDefaultPackages = true;
   environment.systemPackages = with pkgs; [
     update android-tools bitwarden-cli btop bubblewrap cmake codex git google-chrome
-    htop lazydocker lazygit ripgrep
+    htop lazydocker lazygit pnpm ripgrep
   ];
   # Puppeteer cherche Chrome stable à cet emplacement sous Linux.
   systemd.tmpfiles.rules = [
