@@ -32,14 +32,16 @@ Si la configuration NixOS a changé, `update` la construit à partir du commit p
 
 ## Connecter Codex CLI et appairer le téléphone
 
-1. Depuis le LAN ou ton VPN, ouvre le bureau avec un client **TLSVnc** tel que TigerVNC Viewer. Utilise l’hôte, le port et le mot de passe affichés par l’installeur. Dans le champ unique de TigerVNC, saisis par exemple `192.168.1.102::5901`. Ouvre un terminal Xfce sous le compte `codex`. [Syntaxe du client TigerVNC](https://tigervnc.org/doc/vncviewer.html)
-2. Lance `codex login status`. Si le CLI n’indique pas de connexion avec ChatGPT, lance `codex login` et connecte-toi dans le navigateur avec le compte et l’espace de travail du téléphone. Pour t’authentifier depuis un autre appareil, utilise `codex login --device-auth` si la connexion par code est activée sur ton compte. [Authentification Codex](https://learn.chatgpt.com/docs/auth)
-3. Lance `systemctl --user restart codex-remote.service`, puis `codex remote-control pair`. Le CLI affiche un code d’appairage temporaire. Si ce code expire, relance la commande d’appairage. [Commande d’appairage](https://learn.chatgpt.com/docs/developer-commands#codex-remote-control)
+1. Depuis le shell Proxmox, ouvre un terminal sous le compte `codex` avec `pct exec 102 -- /bin/sh -lc 'exec runuser -l codex'` en remplaçant `102` par ton CTID. Dans ce terminal, lance `export XDG_RUNTIME_DIR=/run/user/1000` pour accéder au service utilisateur. Tu peux aussi ouvrir directement un terminal Xfce via VNC.
+2. Lance `codex login status`. Si tu dois te connecter, utilise `codex login --device-auth` et ouvre le lien indiqué sur ton téléphone avec ton compte ChatGPT. Cette méthode nécessite d’activer la connexion par code dans les paramètres de sécurité de ton compte. Depuis Xfce, `codex login` permet aussi de se connecter dans le navigateur du LXC. [Authentification Codex](https://learn.chatgpt.com/docs/auth)
+3. Lance `systemctl --user restart codex-remote.service`, puis `codex remote-control pair`. Le CLI affiche un code d’appairage temporaire. Si l’enregistrement de l’hôte est encore en cours, attends quelques secondes et relance la commande d’appairage. Cette même commande renouvelle un code expiré. [Commande d’appairage](https://learn.chatgpt.com/docs/developer-commands#codex-remote-control)
 4. Sur le téléphone, ouvre **Codex** (ou **Remote** selon la version de ChatGPT), ajoute un hôte et saisis le code manuellement. Choisis ensuite le LXC et le dossier de ton projet. Tu peux fermer VNC dès que l’appairage est terminé.
 
 Pour tester une application qui tourne dans le LXC, demande par exemple à Codex « Utilise le skill `chrome-devtools-cli` pour ouvrir `http://localhost:3000`, remplir le formulaire et vérifier le résultat ». Depuis un terminal du LXC, `codex --remote unix://` ouvre aussi l’interface de Codex sur le serveur local. [Connexion du terminal au serveur Codex](https://learn.chatgpt.com/docs/developer-commands#codex-interactive)
 
 ### Accès au bureau privé
+
+Depuis le LAN ou ton VPN, utilise l’hôte, le port et le mot de passe affichés par l’installeur avec un client **TLSVnc** tel que TigerVNC Viewer. Dans le champ unique de TigerVNC, saisis par exemple `192.168.1.102::5901`. [Syntaxe du client TigerVNC](https://tigervnc.org/doc/vncviewer.html)
 
 Sur `eth0`, le pare-feu du LXC autorise VNC sur IPv4 depuis le sous-réseau privé de cette interface. Il s’adapte aux changements d’adresse gérés par Proxmox et au DHCP. Si ton VPN route directement un autre préfixe source, renseigne **VPN pour VNC** dans le récapitulatif. Les plages prises en charge sont les réseaux privés RFC 1918 et `100.64.0.0/10`. Laisse le champ vide si ton client arrive avec une adresse du LAN. Le serveur SSH du LXC est désactivé.
 

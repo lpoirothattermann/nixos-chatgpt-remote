@@ -465,12 +465,15 @@ def main():
               f"  pct exec {ctid} -- /bin/sh -lc 'journalctl -b _SYSTEMD_USER_UNIT=xfce-display.service -n 25'\n"
               f"Pour relire le mot de passe une fois le bureau prêt\n"
               f"  pct exec {ctid} -- /bin/sh -lc 'cat {VNC_PASSWORD}'", file=sys.stderr)
-    print("\nDans le terminal Xfce du compte codex, connecte-toi avec ton compte ChatGPT, "
-          "puis génère le code d’appairage en lançant ces commandes dans l’ordre\n"
-          "  codex login\n"
+    print("\nPour appairer ton téléphone, ouvre le terminal de codex depuis le shell Proxmox\n"
+          f"  pct exec {ctid} -- /bin/sh -lc 'exec runuser -l codex'\n"
+          "Dans ce terminal, lance ces commandes dans l’ordre\n"
+          "  export XDG_RUNTIME_DIR=/run/user/1000\n"
+          "  codex login --device-auth\n"
           "  systemctl --user restart codex-remote.service\n"
           "  codex remote-control pair\n"
-          "Sur ton téléphone, ajoute cet hôte dans ChatGPT avec le code affiché.")
+          "Sur ton téléphone, ajoute cet hôte dans ChatGPT avec le code d’appairage. "
+          "Tu peux aussi utiliser codex login depuis le terminal Xfce pour te connecter dans le navigateur.")
     if public_key:
         print(f"\nClé SSH publique de codex pour les dépôts Git\n{public_key}")
     else:
