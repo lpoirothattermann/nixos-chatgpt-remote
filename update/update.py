@@ -108,7 +108,7 @@ def main():
         if agents_changed:
             print("Consignes AGENTS.md mises à jour. Ouvre un nouveau chat pour les charger.")
         if skills_changed:
-            print("Skills du dépôt mis à jour.")
+            print("Skills par défaut mis à jour.")
         if bashrc_changed:
             print("Scripts Bash par défaut mis à jour. Relance Desktop pour les charger.")
         if not switch and not agents_changed and not skills_changed and not bashrc_changed:

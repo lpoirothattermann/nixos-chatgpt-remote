@@ -92,11 +92,15 @@ Ouvre ensuite un nouveau chat Codex connecté au conteneur pour charger les cons
 
 ### Skills Codex
 
-Ajoute un sous-dossier par skill dans [codex/skills/](codex/skills/), par exemple `codex/skills/tester-interface/SKILL.md`. Indique son `name` et sa `description` dans l’en-tête YAML. Place ses scripts et ses ressources dans le même sous-dossier et marque les scripts exécutables dans Git. [Format d’un skill](https://learn.chatgpt.com/docs/build-skills#how-chatgpt-and-codex-use-skills)
+Dans le LXC, crée tes skills personnels sous `~/.codex/skills/user/`, par exemple `~/.codex/skills/user/tester-interface/SKILL.md`. Indique `name` et `description` dans l’en-tête YAML et place les scripts et ressources du skill à côté. L’installeur crée `user/` vide et privé. Tu peux y ajouter ou modifier tes skills à tout moment. [Format d’un skill](https://learn.chatgpt.com/docs/build-skills#how-chatgpt-and-codex-use-skills)
 
-Les nouveaux LXC reçoivent les skills du tag choisi par l’installateur. Une publication qui change uniquement les skills ou les consignes réutilise la même génération NixOS.
+`~/.codex/skills/default/` regroupe les skills gérés par l’installeur. À la création du LXC et à chaque `update`, le compte `codex` vérifie la dernière version de `chrome-devtools-mcp` sur npm et l’installe avec `npm install -g chrome-devtools-mcp@latest` si nécessaire. Le lien symbolique `default/chrome-devtools-cli` pointe sur le dossier du skill dans le paquet. Les commandes npm globales du compte sont disponibles dans `~/.local/bin/`. [Skill officiel Chrome DevTools CLI](https://github.com/ChromeDevTools/chrome-devtools-mcp/blob/main/docs/cli.md#agent-skill)
 
-`update` gère `~/.codex/skills/nixos-chatgpt-remote/` pour le compte `codex`. Si tu retires un skill du dépôt, sa copie distribuée disparaît au prochain `update` après publication. Garde tes skills personnels à côté, par exemple dans `~/.codex/skills/tester-interface/`. Les deux copies peuvent porter le même nom. [Découverte des skills par Codex](https://github.com/openai/codex/blob/085bf378e92642abe9b3794cafbc5e3204c45004/codex-rs/ext/skills/src/host_roots.rs#L151-L165)
+NixOS fournit Google Chrome stable dans le LXC. Depuis le terminal de `codex`, lance `chrome-devtools list_pages` pour ouvrir Chrome en arrière-plan et lister ses onglets. [Démarrage du navigateur par le CLI](https://github.com/ChromeDevTools/chrome-devtools-mcp/blob/main/docs/cli.md#how-it-works)
+
+Pour distribuer un autre skill npm, modifie la liste à la fin de `update/install-skills.sh`. Chaque ligne indique le paquet, la commande qui affiche sa version avec `--version` et les noms des skills à lier dans `default/`. Utilise `''` à la place de la commande pour lire la version dans `package.json`. [Script d’installation des skills](update/install-skills.sh)
+
+Pour distribuer un skill avec une release, ajoute `codex/skills/default/<nom>/SKILL.md` dans le dépôt et marque ses scripts exécutables dans Git. `update` synchronise ces skills avec le tag publié et retire ceux qui en ont disparu. Sur les LXC existants, il remplace l’ancien lien `nixos-chatgpt-remote/` par `default/` et préserve les skills personnels. Une publication limitée aux skills du dépôt ou aux consignes réutilise la même génération NixOS. [Skills versionnés](codex/skills/default/)
 
 ### Lancer un émulateur Android
 

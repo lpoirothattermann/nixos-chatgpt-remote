@@ -12,6 +12,7 @@ runCommand "codex-remote-update" { meta.mainProgram = "update"; } ''
   substituteInPlace "$out/bin/update" \
     --replace-fail '#!/usr/bin/env python3' '#!${python3}/bin/python3 -I'
   install -Dm444 ${./sync-agents.sh} "$out/libexec/sync-agents.sh"
+  install -Dm444 ${./install-skills.sh} "$out/libexec/install-skills.sh"
   install -Dm444 ${./sync-skills.sh} "$out/libexec/sync-skills.sh"
   ln -s ${syncBashrc}/bin/sync-bashrc "$out/libexec/sync-bashrc"
 ''

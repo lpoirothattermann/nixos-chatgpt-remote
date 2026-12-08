@@ -41,7 +41,10 @@ def manifest(tag):
             raise ValueError(f"RELEASE_VERSION doit correspondre au tag {tag}.")
         system = system_path(f"git+{ROOT.as_uri()}?rev={commit}")
         content = (candidate / "codex/AGENTS.md").read_bytes()
-        pack = ["bash", candidate / "update/sync-skills.sh", "pack", candidate / "codex/skills"]
+        skills = candidate / "codex/skills/default"
+        if not skills.is_dir():  # Les anciens tags publiaient directement codex/skills.
+            skills = skills.parent
+        pack = ["bash", candidate / "update/sync-skills.sh", "pack", skills]
         with subprocess.Popen(pack, stdout=subprocess.PIPE) as archive:
             skills_sha256 = hashlib.file_digest(archive.stdout, "sha256").hexdigest()
             if archive.wait():

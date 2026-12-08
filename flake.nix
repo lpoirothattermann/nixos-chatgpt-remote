@@ -13,7 +13,7 @@
       pkgs = nixpkgs.legacyPackages.${system};
       skills = pkgs.runCommand "codex-remote-skills.tar.gz" { } ''
         set -o pipefail
-        ${pkgs.bash}/bin/bash ${./update/sync-skills.sh} pack ${./codex/skills} | gzip -n > "$out"
+        ${pkgs.bash}/bin/bash ${./update}/sync-skills.sh pack ${./codex/skills/default} | gzip -n > "$out"
       '';
       devbox = nixpkgs.lib.nixosSystem {
         inherit system;

@@ -11,7 +11,7 @@ in
   system.stateVersion = "26.11";
   nix.settings.experimental-features = [ "nix-command" "flakes" ];
   nixpkgs.config.allowUnfreePredicate = pkg:
-    lib.getName pkg == "codex-desktop-remote-mobile-control";
+    builtins.elem (lib.getName pkg) [ "codex-desktop-remote-mobile-control" "google-chrome" ];
 
   users.users.${desktopUser} = {
     uid = desktopUid;
@@ -121,9 +121,18 @@ in
   hardware.graphics.enable = true;
   fonts.enableDefaultPackages = true;
   environment.systemPackages = with pkgs; [
-    update android-tools bitwarden-cli btop bubblewrap firefox git htop iceauth ripgrep xauth xinit xrdb
+    update android-tools bitwarden-cli btop bubblewrap firefox git google-chrome htop iceauth ripgrep xauth xinit xrdb
+  ];
+  # Puppeteer cherche Chrome stable à cet emplacement sous Linux.
+  systemd.tmpfiles.rules = [
+    "L /opt/google/chrome/chrome - - - - /run/current-system/sw/bin/google-chrome-stable"
   ];
   environment.sessionVariables.BROWSER = "firefox";
+  environment.localBinInPath = true;
+  programs.npm = {
+    enable = true;
+    npmrc = ''prefix = ''${HOME}/.local'';
+  };
 
   # Desktop fournit aussi le moteur Codex qui exécute les tâches distantes.
   programs.nix-ld.enable = true;
