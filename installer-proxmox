@@ -16,7 +16,7 @@ from pathlib import Path
 
 
 READ_IPV4 = "ip -4 -o addr show dev eth0 scope global"
-RELEASE_VERSION = "v0.3.1"
+RELEASE_VERSION = "v0.3.2"
 RELEASE_FLAKE = f"github:lpoirothattermann/nixos-chatgpt-remote/{RELEASE_VERSION}"
 HYDRA_BUILD = 355858381
 TEMPLATE_URL = f"https://hydra.nixos.org/build/{HYDRA_BUILD}/download/1"
@@ -311,11 +311,34 @@ def dhcp_address(ctid):
     return None
 
 
+def codex_command(ctid, command):
+    return ["pct", "exec", ctid, "--", "/bin/sh", "-lc", 'exec runuser -l codex -c "$1"', "sh", command]
+
+
 def as_codex(ctid, command, **kwargs):
-    return subprocess.run(
-        ["pct", "exec", ctid, "--", "/bin/sh", "-lc", 'exec runuser -l codex -c "$1"', "sh", command],
-        **kwargs,
-    )
+    return subprocess.run(codex_command(ctid, command), **kwargs)
+
+
+def login_with_qr(ctid):
+    command = codex_command(ctid, "codex login --device-auth")
+    if not shutil.which("qrencode"):
+        print("Installation de qrencode sur le nœud Proxmox…", flush=True)
+        if subprocess.run(["apt-get", "install", "-y", "--no-install-recommends", "qrencode"]).returncode:
+            print("QR code indisponible. Ouvre le lien de connexion affiché par Codex.", flush=True)
+            return subprocess.run(command).returncode
+
+    with subprocess.Popen(command, stdout=subprocess.PIPE, text=True) as login:
+        qr_shown = False
+        for line in login.stdout:
+            print(line, end="", flush=True)
+            # Codex affiche le lien de connexion seul sur une ligne, avec des couleurs ANSI.
+            url = re.sub(r"\x1b\[[0-9;]*m", "", line).strip()
+            if not qr_shown and re.fullmatch(r"https://[^\s\x00-\x1f]+/codex/device(?:[?#][^\s\x00-\x1f]*)?", url):
+                result = subprocess.run(["qrencode", "-t", "ANSIUTF8", "-o", "-", "--", url])
+                qr_shown = result.returncode == 0
+                if not qr_shown:
+                    print("QR code indisponible. Ouvre le lien de connexion ci-dessus.", flush=True)
+        return login.wait()
 
 
 def request_pairing_code(ctid):
@@ -341,10 +364,10 @@ def pair_phone(ctid):
         if request_pairing_code(ctid):
             return
     else:
-        print("Connexion à ChatGPT. Ouvre le lien affiché sur ton téléphone et saisis le code de connexion. "
+        print("Connexion à ChatGPT. Scanne le QR code avec ton téléphone, puis saisis le code de connexion. "
               "Si nécessaire, active la connexion par code dans les paramètres de sécurité de ton compte.",
               flush=True)
-        if as_codex(ctid, "codex login --device-auth").returncode:
+        if login_with_qr(ctid):
             raise SystemExit("Connexion ChatGPT interrompue. Le LXC reste installé.")
 
     print("Démarrage du service Codex Remote et préparation du code d’appairage…", flush=True)
