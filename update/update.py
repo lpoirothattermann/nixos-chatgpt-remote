@@ -110,7 +110,8 @@ def main():
         if skills_changed:
             print("Skills par défaut mis à jour.")
         if bashrc_changed:
-            print("Scripts Bash par défaut mis à jour. Relance Desktop pour les charger.")
+            print("Scripts Bash par défaut mis à jour. Pour les charger dans Codex Remote, "
+                  "lance systemctl --user restart codex-remote.service depuis le terminal de codex.")
         if not switch and not agents_changed and not skills_changed and not bashrc_changed:
             print("Déjà à jour.")
 

@@ -1,13 +1,9 @@
 {
   description = "Serveur Codex Remote dans un LXC NixOS sur Proxmox";
 
-  inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
-    chatgpt.url = "github:ilysenko/codex-desktop-linux";
-    chatgpt.inputs.nixpkgs.follows = "nixpkgs";
-  };
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
 
-  outputs = { nixpkgs, chatgpt, ... }:
+  outputs = { nixpkgs, ... }:
     let
       system = "x86_64-linux";
       pkgs = nixpkgs.legacyPackages.${system};
@@ -17,10 +13,7 @@
       '';
       devbox = nixpkgs.lib.nixosSystem {
         inherit system;
-        modules = [
-          chatgpt.nixosModules.default
-          ./configuration.nix
-        ];
+        modules = [ ./configuration.nix ];
       };
     in {
       nixosConfigurations.devbox = devbox;

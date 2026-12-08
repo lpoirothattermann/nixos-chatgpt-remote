@@ -12,6 +12,10 @@ When using Plan mode or otherwise asking the user for input, wait indefinitely f
 
 ---
 
+## Navigateur du LXC
+
+- Pour interagir avec une page web, utilise le skill `chrome-devtools-cli` et la commande `chrome-devtools` du compte `codex`.
+
 ## Tests Android
 
 - Pour un test Android, utilise l’AVD `codex-api36`. Vérifie avec `adb devices` si un émulateur tourne déjà. Si `adb -e emu avd name` renvoie `codex-api36`, réutilise cette instance.

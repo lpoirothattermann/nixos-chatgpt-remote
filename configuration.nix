@@ -1,4 +1,4 @@
-{ config, lib, modulesPath, pkgs, ... }:
+{ lib, modulesPath, pkgs, ... }:
 
 let
   desktopUser = "codex";
@@ -10,8 +10,7 @@ in
 
   system.stateVersion = "26.11";
   nix.settings.experimental-features = [ "nix-command" "flakes" ];
-  nixpkgs.config.allowUnfreePredicate = pkg:
-    builtins.elem (lib.getName pkg) [ "codex-desktop-remote-mobile-control" "google-chrome" ];
+  nixpkgs.config.allowUnfreePredicate = pkg: lib.getName pkg == "google-chrome";
 
   users.users.${desktopUser} = {
     uid = desktopUid;
@@ -121,7 +120,7 @@ in
   hardware.graphics.enable = true;
   fonts.enableDefaultPackages = true;
   environment.systemPackages = with pkgs; [
-    update android-tools bitwarden-cli btop bubblewrap firefox git google-chrome htop iceauth ripgrep xauth xinit xrdb
+    update android-tools bitwarden-cli btop bubblewrap codex firefox git google-chrome htop iceauth ripgrep xauth xinit xrdb
   ];
   # Puppeteer cherche Chrome stable à cet emplacement sous Linux.
   systemd.tmpfiles.rules = [
@@ -134,60 +133,23 @@ in
     npmrc = ''prefix = ''${HOME}/.local'';
   };
 
-  # Desktop fournit aussi le moteur Codex qui exécute les tâches distantes.
   programs.nix-ld.enable = true;
-  programs.codexDesktopLinux = {
-    enable = true;
-    remoteMobileControl.enable = true;
-    remoteControl.enable = false;
-  };
 
-  environment.etc."xdg/autostart/chatgpt.desktop".text = ''
-    [Desktop Entry]
-    Type=Application
-    Name=ChatGPT Desktop
-    Exec=${pkgs.systemd}/bin/systemctl --user --no-block start chatgpt-desktop.service
-    OnlyShowIn=XFCE;
-  '';
-
-  # La session démarre sans connexion PAM qui pourrait déverrouiller le trousseau.
-  systemd.user.services.codex-keyring = {
-    description = "Trousseau de la session ChatGPT Desktop";
+  systemd.user.services.codex-remote = {
+    description = "Serveur Codex CLI pour les connexions Remote";
+    wantedBy = [ "default.target" ];
     unitConfig.ConditionUser = desktopUser;
-    serviceConfig = {
-      Type = "dbus";
-      BusName = "org.freedesktop.secrets";
-      Restart = "on-failure";
-      StateDirectory = "codex-remote";
-      StateDirectoryMode = "0700";
-    };
-    script = ''
-      secret="$STATE_DIRECTORY/keyring-password"
-      if [[ ! -s "$secret" ]]; then
-        tmp=$(mktemp "$STATE_DIRECTORY/.keyring.XXXXXXXX")
-        trap 'rm -f -- "$tmp"' EXIT
-        ${pkgs.openssl}/bin/openssl rand -hex 32 > "$tmp"
-        mv -T -- "$tmp" "$secret"
-      fi
-      exec ${pkgs.gnome-keyring}/bin/gnome-keyring-daemon \
-        --foreground --unlock --components=secrets,pkcs11 < "$secret"
-    '';
-  };
-
-  systemd.user.services.chatgpt-desktop = {
-    description = "ChatGPT Desktop dans la session Xfce";
-    unitConfig.ConditionUser = desktopUser;
-    bindsTo = [ "xfce-display.service" ];
     wants = [ "nixos-activation.service" ];
-    after = [ "xfce-display.service" "nixos-activation.service" ];
-    restartTriggers = lib.filter (p: (p.meta.mainProgram or "") == "codex-desktop") config.environment.systemPackages;
+    after = [ "nixos-activation.service" ];
     serviceConfig = {
       Restart = "always";
       RestartSec = 5;
     };
     script = ''
       source /etc/profile
-      exec /run/current-system/sw/bin/codex-desktop
+      export DISPLAY=:1 XAUTHORITY="$HOME/.Xauthority"
+      # Le CLI utilise ce socket local pour « codex remote-control pair ».
+      exec ${lib.getExe pkgs.codex} app-server --listen unix:// --remote-control
     '';
   };
 
@@ -195,9 +157,8 @@ in
     description = "Bureau Xfce persistant sur l’écran TigerVNC";
     wantedBy = [ "default.target" ];
     unitConfig.ConditionUser = desktopUser;
-    requires = [ "codex-keyring.service" ];
     wants = [ "nixos-activation.service" ];
-    after = [ "codex-keyring.service" "nixos-activation.service" ];
+    after = [ "nixos-activation.service" ];
     serviceConfig = {
       Restart = "always";
       RestartSec = 3;

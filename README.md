@@ -1,8 +1,6 @@
 # nixos-chatgpt-remote
 
-Un serveur Codex Remote dans un conteneur LXC NixOS pour Proxmox VE. ChatGPT Desktop tourne sous le compte `codex` dans un bureau Xfce persistant. L’application gère elle-même la connexion sortante aux relais ChatGPT et fournit le navigateur intégré `@Browser`. Un client VNC permet de reprendre la main sur ce même bureau depuis le réseau privé.
-
-L’hébergement Remote sous Linux utilise l’adaptation communautaire du client officiel. Le fonctionnement de `@Browser` dans un nouveau chat distant dépend aussi de la version de Desktop et du service ChatGPT. [Desktop pour Linux](https://learn.chatgpt.com/docs/linux/linux-app) · [Module Remote utilisé](https://github.com/ilysenko/codex-desktop-linux/blob/9d701dc6e26545de0395300a27ddaff3587bf8e3/linux-features/remote-mobile-control/README.md)
+Pilote Codex depuis ton téléphone et exécute ses tâches dans un conteneur LXC NixOS sur Proxmox VE. Depuis la version 0.3.0, un service lance Codex CLI sous le compte `codex` au démarrage du LXC. L’accès depuis ChatGPT utilise la fonction expérimentale Remote Control du CLI. Codex pilote Google Chrome avec le skill `chrome-devtools-cli`. Le bureau Xfce reste accessible en VNC depuis ton réseau privé. [Codex Remote Control](https://learn.chatgpt.com/docs/developer-commands#codex-remote-control) · [Chrome DevTools CLI](https://github.com/ChromeDevTools/chrome-devtools-mcp/blob/main/docs/cli.md)
 
 ## Installer depuis Proxmox
 
@@ -16,7 +14,7 @@ L’assistant propose le prochain CTID libre et **32 Gio de disque**. Si le nœu
 
 Choisis **Installer**, puis **Créer**. L’assistant télécharge le modèle LXC officiel de NixOS 26.11 pour Proxmox `amd64` (environ 193 Mio) dans `/var/lib/vz/template/cache/`. Il vérifie son SHA-256 avant chaque création. Tu peux aussi indiquer le chemin d’une copie du même modèle dans **Archive**. [Modèle NixOS et empreinte SHA-256](https://hydra.nixos.org/build/355858381)
 
-Au premier démarrage, le LXC doit avoir accès à Internet pour récupérer les paquets du bureau. L’assistant active la configuration NixOS `devbox` du tag de sa release. Cette étape crée le compte `codex` et installe le bureau et la commande `update`. L’assistant exécute ensuite `update` pour ce même tag afin de synchroniser les consignes, les skills et les scripts Bash avant d’afficher les accès au bureau. [Versions publiées](https://github.com/lpoirothattermann/nixos-chatgpt-remote/releases)
+Au premier démarrage, le LXC doit avoir accès à Internet pour récupérer les paquets. L’assistant active la configuration NixOS `devbox` du tag de sa release. Cette étape crée le compte `codex` et installe Codex CLI, le bureau et la commande `update`. L’assistant exécute ensuite `update` pour ce même tag afin de synchroniser les consignes, les skills et les scripts Bash avant d’afficher les accès au bureau. [Versions publiées](https://github.com/lpoirothattermann/nixos-chatgpt-remote/releases)
 
 ## Mettre à jour le conteneur
 
@@ -28,22 +26,24 @@ update
 
 La commande compare le conteneur à la dernière version publiée sur GitHub. Si tout correspond, elle affiche « Déjà à jour ». Elle applique indépendamment les changements de `AGENTS.md` et des skills. Les nouveaux chats chargent les consignes mises à jour.
 
-Si la configuration NixOS a changé, `update` la construit à partir du commit publié, vérifie le chemin système attendu et l’active dans le LXC. Une mise à jour des services du bureau peut interrompre brièvement la connexion Remote.
+Si la configuration NixOS a changé, `update` la construit à partir du commit publié, vérifie le chemin système attendu et l’active dans le LXC.
 
-## Ouvrir Desktop et appairer un appareil
+**Passage des versions 0.1.0 et 0.2.0 à la 0.3.0.** La mise à jour remplace ChatGPT Desktop dans le LXC et interrompt sa connexion Remote. Lance-la depuis le Shell Proxmox avec `pct exec 102 -- /bin/sh -lc update` en remplaçant `102` par ton CTID. Une fois la mise à jour terminée, vérifie la connexion du compte puis appaire le téléphone au nouvel hôte CLI en suivant les étapes ci-dessous. Tes projets restent dans `/home/codex`.
 
-1. À la fin de l’installation, relève **l’hôte VNC**, le **port** et le **mot de passe VNC** affichés dans le Shell Proxmox.
-2. Depuis le LAN ou ton VPN, ouvre un client compatible **TLSVnc** tel que TigerVNC Viewer. Renseigne l’hôte et le port `5901`. Dans le champ unique de TigerVNC, par exemple pour le CT 102, saisis `192.168.1.102::5901`. [Syntaxe du client TigerVNC](https://tigervnc.org/doc/vncviewer.html)
-3. Connecte-toi à ton compte dans **ChatGPT Desktop**. Ouvre **Paramètres → Connexions**, autorise les autres appareils à se connecter et lance l’appairage. Sur le client distant, utilise le même compte et le même espace de travail. [Guide des connexions Remote](https://learn.chatgpt.com/docs/remote-connections#set-up-remote)
-4. Ouvre le dossier de ton projet. Depuis un chat connecté à cet hôte, demande par exemple à `@Browser` d’ouvrir `http://localhost:3000` et de tester ton formulaire. Tu peux fermer le client VNC. Le bureau et Desktop continuent de fonctionner et redémarrent avec le LXC. [Navigateur intégré](https://learn.chatgpt.com/docs/browser)
+## Connecter Codex CLI et appairer le téléphone
 
-Si un nouveau chat distant indique « Local browser use is disabled » alors que l’option est activée, ouvre ce même chat dans Desktop via VNC, envoie un message et réessaie. Cette manipulation a rétabli l’accès dans un cas signalé sous Linux. [Signalement et reproduction](https://github.com/openai/codex/issues/58752)
+1. Depuis le LAN ou ton VPN, ouvre le bureau avec un client **TLSVnc** tel que TigerVNC Viewer. Utilise l’hôte, le port et le mot de passe affichés par l’installeur. Dans le champ unique de TigerVNC, saisis par exemple `192.168.1.102::5901`. Ouvre un terminal Xfce sous le compte `codex`. [Syntaxe du client TigerVNC](https://tigervnc.org/doc/vncviewer.html)
+2. Lance `codex login status`. Si le CLI n’indique pas de connexion avec ChatGPT, lance `codex login` et connecte-toi dans le navigateur avec le compte et l’espace de travail du téléphone. Pour t’authentifier depuis un autre appareil, utilise `codex login --device-auth` si la connexion par code est activée sur ton compte. [Authentification Codex](https://learn.chatgpt.com/docs/auth)
+3. Lance `systemctl --user restart codex-remote.service`, puis `codex remote-control pair`. Le CLI affiche un code d’appairage temporaire. Si ce code expire, relance la commande d’appairage. [Commande d’appairage](https://learn.chatgpt.com/docs/developer-commands#codex-remote-control)
+4. Sur le téléphone, ouvre **Codex** (ou **Remote** selon la version de ChatGPT), ajoute un hôte et saisis le code manuellement. Choisis ensuite le LXC et le dossier de ton projet. Tu peux fermer VNC dès que l’appairage est terminé.
+
+Pour tester une application qui tourne dans le LXC, demande par exemple à Codex « Utilise le skill `chrome-devtools-cli` pour ouvrir `http://localhost:3000`, remplir le formulaire et vérifier le résultat ». Depuis un terminal du LXC, `codex --remote unix://` ouvre aussi l’interface de Codex sur le serveur local. [Connexion du terminal au serveur Codex](https://learn.chatgpt.com/docs/developer-commands#codex-interactive)
 
 ### Accès au bureau privé
 
 Sur `eth0`, le pare-feu du LXC autorise VNC sur IPv4 depuis le sous-réseau privé de cette interface. Il s’adapte aux changements d’adresse gérés par Proxmox et au DHCP. Si ton VPN route directement un autre préfixe source, renseigne **VPN pour VNC** dans le récapitulatif. Les plages prises en charge sont les réseaux privés RFC 1918 et `100.64.0.0/10`. Laisse le champ vide si ton client arrive avec une adresse du LAN. Le serveur SSH du LXC est désactivé.
 
-Le mot de passe VNC est généré dans chaque conteneur au premier démarrage et reste valable après redémarrage. Le trousseau de Desktop se déverrouille automatiquement grâce à un secret propre au compte `codex`, conservé dans son répertoire privé. Pour relire le mot de passe VNC depuis le Shell Proxmox, remplace `102` par ton CTID.
+Le mot de passe VNC est généré dans chaque conteneur au premier démarrage et reste valable après redémarrage. Pour le relire depuis le Shell Proxmox, remplace `102` par ton CTID.
 
 ```sh
 pct exec 102 -- /bin/sh -lc 'cat /home/codex/.config/tigervnc/password'
@@ -62,7 +62,7 @@ En mode `userspace-networking`, Tailscale relaie les connexions entrantes autori
 
 ## Environnement de développement
 
-`codex` dispose de Git, ripgrep, Android Debug Bridge (`adb`), Docker Engine et Docker Compose. Pour surveiller les processus du LXC, lance `btop` ou `htop`. Les projets et la session Desktop persistent dans `/home/codex`. Dans un projet qui fournit un `compose.yaml`, lance `docker compose up -d`. Le groupe `docker` donne à `codex` des droits équivalents à root dans le conteneur. [Accès au moteur Docker](https://docs.docker.com/engine/install/linux-postinstall/#manage-docker-as-a-non-root-user)
+`codex` dispose de Git, ripgrep, Android Debug Bridge (`adb`), Docker Engine et Docker Compose. Pour surveiller les processus du LXC, lance `btop` ou `htop`. Dans un projet qui fournit un `compose.yaml`, lance `docker compose up -d`. Le groupe `docker` donne à `codex` des droits équivalents à root dans le conteneur. [Accès au moteur Docker](https://docs.docker.com/engine/install/linux-postinstall/#manage-docker-as-a-non-root-user)
 
 Une clé SSH Ed25519 pour les dépôts Git est créée au premier démarrage. L’assistant affiche la clé publique, que tu peux aussi relire avec la commande suivante.
 
@@ -74,10 +74,10 @@ pct exec 102 -- /bin/sh -lc 'cat /home/codex/.ssh/id_ed25519.pub'
 
 Dans le terminal Xfce du compte `codex`, crée par exemple `~/.bashrc.d/user/api.sh` avec `nano ~/.bashrc.d/user/api.sh`. Le dossier `user/` est créé vide et privé. Écris une ligne comme `export MON_API_TOKEN='ton-jeton-ici'` dans ce fichier local. Les mises à jour préservent tes scripts et leurs sous-dossiers.
 
-Bash charge récursivement les fichiers ordinaires lisibles de `~/.bashrc.d/`, y compris les fichiers cachés ou sans extension. Il lit d’abord `default/`, puis les autres fichiers et dossiers, puis `user/`, par ordre de chemin dans chaque groupe. Chaque script choisit ses exports. Un nouveau terminal les reçoit dès son ouverture. Pour les actions Codex Remote, relance Desktop depuis le terminal Xfce.
+Bash charge récursivement les fichiers ordinaires lisibles de `~/.bashrc.d/`, y compris les fichiers cachés ou sans extension. Il lit d’abord `default/`, puis les autres fichiers et dossiers, puis `user/`, par ordre de chemin dans chaque groupe. Chaque script choisit ses exports. Un nouveau terminal les reçoit dès son ouverture. Pour charger ces variables dans le service Remote, lance cette commande depuis le terminal Xfce entre deux tâches Codex.
 
 ```sh
-systemctl --user restart chatgpt-desktop.service
+systemctl --user restart codex-remote.service
 ```
 
 Le dossier `~/.bashrc.d/default/` reproduit les scripts de la configuration NixOS publiée. À chaque `update`, les fichiers manquants sont ajoutés, les fichiers modifiés sont restaurés et les fichiers absents de la publication sont supprimés. [Exemple versionné](.bashrc.d/default/00-variables.sh)
@@ -122,7 +122,7 @@ Dans un deuxième terminal, `adb devices` liste l’émulateur et `adb -e shell 
 
 ## Construire le système
 
-Le fichier `flake.lock` fixe les versions de NixOS et du paquet Desktop. Pour construire la configuration que le LXC activera, lance cette commande sur une machine Nix `x86_64-linux`.
+Le fichier `flake.lock` fixe la révision de Nixpkgs utilisée par le LXC. Pour construire la configuration que le LXC activera, lance cette commande sur une machine Nix `x86_64-linux`.
 
 ```sh
 nix --extra-experimental-features 'nix-command flakes' build
