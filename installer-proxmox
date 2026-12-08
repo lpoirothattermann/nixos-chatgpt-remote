@@ -16,7 +16,7 @@ from pathlib import Path
 
 
 READ_IPV4 = "ip -4 -o addr show dev eth0 scope global"
-RELEASE_VERSION = "v0.3.0"
+RELEASE_VERSION = "v0.3.1"
 RELEASE_FLAKE = f"github:lpoirothattermann/nixos-chatgpt-remote/{RELEASE_VERSION}"
 HYDRA_BUILD = 355858381
 TEMPLATE_URL = f"https://hydra.nixos.org/build/{HYDRA_BUILD}/download/1"
@@ -318,6 +318,47 @@ def as_codex(ctid, command, **kwargs):
     )
 
 
+def request_pairing_code(ctid):
+    result = as_codex(ctid, "codex remote-control pair", stderr=subprocess.PIPE, text=True)
+    if result.returncode == 0:
+        print("Sur ton téléphone, ouvre Codex (ou Remote) dans ChatGPT, ajoute un hôte "
+              "et saisis le code d’appairage ci-dessus.", flush=True)
+        return True
+    # Le socket local puis l’enregistrement auprès de ChatGPT deviennent prêts successivement.
+    if ("failed to connect to " in result.stderr or
+            "pairing is unavailable until enrollment completes" in result.stderr):
+        return False
+    raise SystemExit(result.stderr.strip() or "Impossible de générer le code d’appairage.")
+
+
+def pair_phone(ctid):
+    print(f"\nAppairage ChatGPT du LXC {ctid}. Pour reprendre ou obtenir un nouveau code, lance\n"
+          f"  python3 /root/installer-proxmox --pair {ctid}", flush=True)
+    status = as_codex(ctid, "codex login status", stdout=subprocess.PIPE,
+                      stderr=subprocess.STDOUT, text=True)
+    if status.returncode == 0 and "Logged in using ChatGPT" in status.stdout.splitlines():
+        # Un hôte déjà connecté peut ajouter un téléphone sans interrompre ses tâches.
+        if request_pairing_code(ctid):
+            return
+    else:
+        print("Connexion à ChatGPT. Ouvre le lien affiché sur ton téléphone et saisis le code de connexion. "
+              "Si nécessaire, active la connexion par code dans les paramètres de sécurité de ton compte.",
+              flush=True)
+        if as_codex(ctid, "codex login --device-auth").returncode:
+            raise SystemExit("Connexion ChatGPT interrompue. Le LXC reste installé.")
+
+    print("Démarrage du service Codex Remote et préparation du code d’appairage…", flush=True)
+    as_codex(ctid, "export XDG_RUNTIME_DIR=/run/user/1000\n"
+             "systemctl --user restart codex-remote.service", check=True)
+    deadline = time.monotonic() + 30
+    while not request_pairing_code(ctid):
+        if time.monotonic() >= deadline:
+            raise SystemExit("Le service Codex Remote n’est pas encore prêt. "
+                             "Vérifie son journal avec journalctl --user -u codex-remote.service "
+                             "dans le terminal de codex, puis reprends l’appairage.")
+        time.sleep(2)
+
+
 def start_and_install_release(ctid):
     bootstrap = (
         "set -e\n"
@@ -407,13 +448,20 @@ def android_existing(ctid):
 
 def main():
     args = sys.argv[1:]
-    if args and (len(args) != 2 or args[0] != "--android"
+    if args and (len(args) != 2 or args[0] not in ("--android", "--pair")
                  or not re.fullmatch(r"[1-9][0-9]{2,8}", args[1])):
-        raise SystemExit("Utilisation : installer-proxmox [--android CTID]")
+        raise SystemExit("Utilisation : installer-proxmox [--android CTID | --pair CTID]")
     if os.geteuid() != 0 or not shutil.which("pct") or not shutil.which("pvesh"):
         raise SystemExit("Lance cet assistant en root dans le Shell de ton nœud Proxmox.")
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         raise SystemExit("Ouvre un terminal interactif sur ton nœud Proxmox.")
+    if args and args[0] == "--pair":
+        ctid = args[1]
+        existing_config(ctid)
+        if as_codex(ctid, "test -f /etc/systemd/user/codex-remote.service").returncode:
+            raise SystemExit(f"Mets d’abord le LXC à jour depuis Proxmox avec pct exec {ctid} -- /bin/sh -lc update.")
+        pair_phone(ctid)
+        return
     if not shutil.which("whiptail"):
         print("Installation de whiptail pour afficher le menu…", flush=True)
         if subprocess.run(["apt-get", "install", "-y", "--no-install-recommends", "whiptail"]).returncode:
@@ -465,15 +513,6 @@ def main():
               f"  pct exec {ctid} -- /bin/sh -lc 'journalctl -b _SYSTEMD_USER_UNIT=xfce-display.service -n 25'\n"
               f"Pour relire le mot de passe une fois le bureau prêt\n"
               f"  pct exec {ctid} -- /bin/sh -lc 'cat {VNC_PASSWORD}'", file=sys.stderr)
-    print("\nPour appairer ton téléphone, ouvre le terminal de codex depuis le shell Proxmox\n"
-          f"  pct exec {ctid} -- /bin/sh -lc 'exec runuser -l codex'\n"
-          "Dans ce terminal, lance ces commandes dans l’ordre\n"
-          "  export XDG_RUNTIME_DIR=/run/user/1000\n"
-          "  codex login --device-auth\n"
-          "  systemctl --user restart codex-remote.service\n"
-          "  codex remote-control pair\n"
-          "Sur ton téléphone, ajoute cet hôte dans ChatGPT avec le code d’appairage. "
-          "Tu peux aussi utiliser codex login depuis le terminal Xfce pour te connecter dans le navigateur.")
     if public_key:
         print(f"\nClé SSH publique de codex pour les dépôts Git\n{public_key}")
     else:
@@ -488,6 +527,7 @@ def main():
     if as_codex(ctid, "tailscale up --qr --timeout=2m").returncode:
         print(f"Le LXC {ctid} est installé. Pour reprendre la connexion Tailscale depuis le shell Proxmox, lance\n"
               f"  pct exec {ctid} -- /bin/sh -lc 'runuser -l codex -c \"tailscale up --qr\"'", file=sys.stderr)
+    pair_phone(ctid)
 
 
 if __name__ == "__main__":

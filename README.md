@@ -28,14 +28,22 @@ La commande compare le conteneur à la dernière version publiée sur GitHub. Si
 
 Si la configuration NixOS a changé, `update` la construit à partir du commit publié, vérifie le chemin système attendu et l’active dans le LXC.
 
-**Passage des versions 0.1.0 et 0.2.0 à la 0.3.0.** La mise à jour remplace ChatGPT Desktop dans le LXC et interrompt sa connexion Remote. Lance-la depuis le Shell Proxmox avec `pct exec 102 -- /bin/sh -lc update` en remplaçant `102` par ton CTID. Une fois la mise à jour terminée, vérifie la connexion du compte puis appaire le téléphone au nouvel hôte CLI en suivant les étapes ci-dessous. Tes projets restent dans `/home/codex`.
+**Migration depuis la 0.1.0 ou la 0.2.0.** La mise à jour remplace ChatGPT Desktop dans le LXC et interrompt sa connexion Remote. Lance-la depuis le Shell Proxmox avec `pct exec 102 -- /bin/sh -lc update` en remplaçant `102` par ton CTID. Une fois la mise à jour terminée, utilise l’option `--pair` ci-dessous pour appairer ton téléphone. Tes projets restent dans `/home/codex`.
 
 ## Connecter Codex CLI et appairer le téléphone
 
-1. Depuis le shell Proxmox, ouvre un terminal sous le compte `codex` avec `pct exec 102 -- /bin/sh -lc 'exec runuser -l codex'` en remplaçant `102` par ton CTID. Dans ce terminal, lance `export XDG_RUNTIME_DIR=/run/user/1000` pour accéder au service utilisateur. Tu peux aussi ouvrir directement un terminal Xfce via VNC.
-2. Lance `codex login status`. Si tu dois te connecter, utilise `codex login --device-auth` et ouvre le lien indiqué sur ton téléphone avec ton compte ChatGPT. Cette méthode nécessite d’activer la connexion par code dans les paramètres de sécurité de ton compte. Depuis Xfce, `codex login` permet aussi de se connecter dans le navigateur du LXC. [Authentification Codex](https://learn.chatgpt.com/docs/auth)
-3. Lance `systemctl --user restart codex-remote.service`, puis `codex remote-control pair`. Le CLI affiche un code d’appairage temporaire. Si l’enregistrement de l’hôte est encore en cours, attends quelques secondes et relance la commande d’appairage. Cette même commande renouvelle un code expiré. [Commande d’appairage](https://learn.chatgpt.com/docs/developer-commands#codex-remote-control)
-4. Sur le téléphone, ouvre **Codex** (ou **Remote** selon la version de ChatGPT), ajoute un hôte et saisis le code manuellement. Choisis ensuite le LXC et le dossier de ton projet. Tu peux fermer VNC dès que l’appairage est terminé.
+Depuis la version 0.3.1, l’assistant lance cette procédure dans le shell Proxmox à la fin de la création du LXC, après l’étape Tailscale.
+
+1. **Connecte ton compte ChatGPT.** Si une connexion est nécessaire, l’assistant affiche un lien et un code de connexion. Ouvre le lien sur ton téléphone, saisis le code et autorise Codex. L’assistant attend ta validation. La connexion par code doit être activée dans les paramètres de sécurité du compte ou autorisée par l’administrateur de l’espace de travail. [Authentification Codex](https://learn.chatgpt.com/docs/auth#login-on-headless-devices)
+2. **Ajoute le LXC dans ChatGPT.** L’assistant affiche ensuite un code d’appairage temporaire. Dans l’application ChatGPT du même compte et du même espace de travail, ouvre **Codex** (ou **Remote**), ajoute un hôte et saisis ce deuxième code. Choisis ensuite le LXC et le dossier de ton projet. [Appairage Codex Remote](https://learn.chatgpt.com/docs/developer-commands#codex-remote-control)
+
+Pour reprendre après une interruption ou renouveler un code d’appairage expiré sur un LXC existant, lance cette commande dans le shell Proxmox avec le CTID du conteneur démarré.
+
+```sh
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/lpoirothattermann/nixos-chatgpt-remote/main/install.sh)" -- --pair 102
+```
+
+Tu peux aussi effectuer ces étapes dans un terminal Xfce du compte `codex`. Si `codex login status` ne confirme pas de connexion avec ChatGPT, lance `codex login` pour te connecter dans le navigateur. Lance ensuite `systemctl --user restart codex-remote.service`, puis `codex remote-control pair` pour obtenir le code d’appairage.
 
 Pour tester une application qui tourne dans le LXC, demande par exemple à Codex « Utilise le skill `chrome-devtools-cli` pour ouvrir `http://localhost:3000`, remplir le formulaire et vérifier le résultat ». Depuis un terminal du LXC, `codex --remote unix://` ouvre aussi l’interface de Codex sur le serveur local. [Connexion du terminal au serveur Codex](https://learn.chatgpt.com/docs/developer-commands#codex-interactive)
 
