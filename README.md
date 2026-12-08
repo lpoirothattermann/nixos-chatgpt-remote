@@ -68,7 +68,7 @@ En mode `userspace-networking`, Tailscale relaie les connexions entrantes autori
 
 ## Environnement de développement
 
-`codex` dispose de Git, CMake, ripgrep, Android Debug Bridge (`adb`), Docker Engine et Docker Compose. Lance `lazygit` dans un dépôt Git ou `lazydocker` pour voir les conteneurs et leurs journaux. Pour surveiller les processus du LXC, lance `btop` ou `htop`. Dans un projet qui fournit un `compose.yaml`, lance `docker compose up -d`. Le groupe `docker` donne à `codex` des droits équivalents à root dans le conteneur. [Accès au moteur Docker](https://docs.docker.com/engine/install/linux-postinstall/#manage-docker-as-a-non-root-user)
+`codex` dispose de Git, CMake, Node.js 26 LTS avec npm, ripgrep, Android Debug Bridge (`adb`), Docker Engine et Docker Compose. Lance `lazygit` dans un dépôt Git ou `lazydocker` pour voir les conteneurs et leurs journaux. Pour surveiller les processus du LXC, lance `btop` ou `htop`. Dans un projet qui fournit un `compose.yaml`, lance `docker compose up -d`. Le groupe `docker` donne à `codex` des droits équivalents à root dans le conteneur. [Accès au moteur Docker](https://docs.docker.com/engine/install/linux-postinstall/#manage-docker-as-a-non-root-user)
 
 Une clé SSH Ed25519 pour les dépôts Git est créée au premier démarrage. L’assistant affiche la clé publique, que tu peux aussi relire avec la commande suivante.
 

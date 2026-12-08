@@ -95,6 +95,7 @@ in
   environment.localBinInPath = true;
   programs.npm = {
     enable = true;
+    package = pkgs.nodejs_26;
     npmrc = ''prefix = ''${HOME}/.local'';
   };
 
