@@ -42,7 +42,8 @@ in
 pkgs.runCommand "codex-android-emulator" { nativeBuildInputs = [ pkgs.makeWrapper ]; } ''
   mkdir -p "$out/bin"
   makeWrapper ${sdkRoot}/emulator/emulator "$out/bin/emulator" \
-    --set ANDROID_HOME ${sdkRoot} --set ANDROID_SDK_ROOT ${sdkRoot}
+    --set ANDROID_HOME ${sdkRoot} --set ANDROID_SDK_ROOT ${sdkRoot} \
+    --add-flags "-no-window"
   ln -s ${sdk}/bin/adb "$out/bin/adb"
   ln -s ${prepareAvd} "$out/bin/prepare-android-avd"
 ''

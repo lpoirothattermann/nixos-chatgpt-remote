@@ -11,18 +11,17 @@ import subprocess
 import sys
 import tempfile
 import time
-from ipaddress import IPv4Address, IPv4Interface, IPv4Network
+from ipaddress import IPv4Address, IPv4Interface
 from pathlib import Path
 
 
 READ_IPV4 = "ip -4 -o addr show dev eth0 scope global"
-RELEASE_VERSION = "v0.3.2"
+RELEASE_VERSION = "v0.4.0"
 RELEASE_FLAKE = f"github:lpoirothattermann/nixos-chatgpt-remote/{RELEASE_VERSION}"
 HYDRA_BUILD = 355858381
 TEMPLATE_URL = f"https://hydra.nixos.org/build/{HYDRA_BUILD}/download/1"
 TEMPLATE_SHA256 = "1b9d807a7ff3dc9705399a56c68515e923a953b63ca3c6bc2a38faa7d922ebfa"
 CACHED_IMAGE = Path("/var/lib/vz/template/cache") / f"nixos-proxmox-lxc-{HYDRA_BUILD}_amd64.tar.xz"
-VNC_PASSWORD = "/home/codex/.config/tigervnc/password"
 GIT_PUBLIC_KEY = "/home/codex/.ssh/id_ed25519.pub"
 ANDROID = "Émulateur Android"
 ANDROID_LICENSE = "https://developer.android.com/studio/terms"
@@ -110,14 +109,6 @@ def validate(settings):
         problem = kvm_problem()
         if problem:
             return problem
-    if settings["VPN pour VNC"]:
-        try:
-            vpn = IPv4Network(settings["VPN pour VNC"])
-            private_ranges = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10")
-            if not any(vpn.subnet_of(IPv4Network(block)) for block in private_ranges):
-                raise ValueError
-        except ValueError:
-            return "Indique le sous-réseau IPv4 privé du VPN, par exemple 10.8.0.0/24, ou laisse le champ vide."
     if settings["Mode IPv4"] == "Statique":
         try:
             address = IPv4Interface(settings["IPv4/CIDR"])
@@ -180,13 +171,12 @@ def configure():
         "Mode IPv4": "Statique",
         "IPv4/CIDR": suggested_ipv4(next_id),
         "Passerelle": "192.168.1.1",
-        "VPN pour VNC": "",
         "Pont": "vmbr0" if "vmbr0" in bridges else next(iter(bridges)),
         "Cœurs": "4",
         "Archive": str(CACHED_IMAGE),
     }
     choices = {
-        ANDROID: {"Oui": "Installer Android 16 AOSP x86_64 avec KVM", "Non": "Installer sans Android"},
+        ANDROID: {"Oui": "Installer Android 16 AOSP x86_64 sans fenêtre avec KVM", "Non": "Installer sans Android"},
         "Stockage": stores,
         "Pont": bridges,
         "Mode IPv4": {"Statique": "Saisir l’adresse et la passerelle", "DHCP": "Configuration automatique"},
@@ -200,7 +190,6 @@ def configure():
         "Mode IPv4": "Comment attribuer l’adresse IPv4 du LXC ?",
         "IPv4/CIDR": "Adresse IPv4 du LXC avec son préfixe (par exemple 192.168.1.120/24)",
         "Passerelle": "IPv4 de ta box ou du routeur",
-        "VPN pour VNC": "Sous-réseau source de ton VPN (facultatif, par exemple 10.8.0.0/24). Le LAN est autorisé automatiquement.",
         "Archive": f"Copie du modèle NixOS {HYDRA_BUILD} ou chemin du cache pour le télécharger\n{CACHED_IMAGE}",
     }
 
@@ -235,7 +224,6 @@ def configure():
         ctid = settings["CTID"]
         static = settings["Mode IPv4"] == "Statique"
         rows = settings.copy()
-        rows["VPN pour VNC"] = settings["VPN pour VNC"] or "LAN uniquement"
         if not static:
             del rows["IPv4/CIDR"], rows["Passerelle"]
         archive = Path(settings["Archive"])
@@ -253,9 +241,7 @@ def configure():
             network = (f"IPv4 statique  {settings['IPv4/CIDR']} sur {settings['Pont']}\n"
                        f"Passerelle     {settings['Passerelle']}" if static
                        else f"IPv4 par DHCP sur {settings['Pont']}")
-            vnc_networks = f"LAN et {settings['VPN pour VNC']}" if settings["VPN pour VNC"] else "LAN"
             summary = (f"Créer devbox-{ctid} sur {node} ?\n\n{network}\n"
-                       f"Accès VNC      {vnc_networks}\n"
                        f"Ressources     {settings['Cœurs']} cœurs, {settings['RAM (Mio)']} Mio de RAM\n"
                        f"Disque         {settings['Disque (Gio)']} Gio sur {settings['Stockage']}")
             if settings[ANDROID] == "Oui":
@@ -269,33 +255,17 @@ def configure():
         edit(field)
 
 
-def desktop_credentials(ctid):
-    read = f"""
-        if test -s {VNC_PASSWORD} && ss -H -ltn4 'sport = :5901' | grep -q .; then
-            cat {VNC_PASSWORD}
-        else
-            echo
-        fi
-        if test -s {GIT_PUBLIC_KEY}; then cat {GIT_PUBLIC_KEY}; else echo; fi
-    """
-    command = ["pct", "exec", ctid, "--", "/bin/sh", "-lc", read]
-    password = public_key = None
-    print("Démarrage du bureau et préparation des identifiants…", flush=True)
-    deadline = time.monotonic() + 90
-    while time.monotonic() < deadline:
-        try:
-            result = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, timeout=5)
-        except subprocess.TimeoutExpired:
-            continue
-        lines = result.stdout.decode("utf-8", errors="replace").splitlines()
-        if result.returncode == 0 and len(lines) == 2:
-            password = lines[0] if re.fullmatch(r"[A-Za-z0-9+/]{8}", lines[0]) else None
-            public_key = lines[1] if lines[1].isprintable() and re.fullmatch(
-                r"ssh-ed25519 [A-Za-z0-9+/]{68}(?: .*)?", lines[1]) else None
-            if password and public_key:
-                break
-        time.sleep(2)
-    return password, public_key
+def show_git_public_key(ctid):
+    result = subprocess.run(
+        ["pct", "exec", ctid, "--", "/bin/sh", "-lc", f"systemctl start codex-ssh-key.service && cat {GIT_PUBLIC_KEY}"],
+        capture_output=True, text=True, errors="replace",
+    )
+    key = result.stdout.rstrip("\n")
+    if result.returncode == 0 and key.isprintable() and re.fullmatch(r"ssh-ed25519 [A-Za-z0-9+/]{68}(?: .*)?", key):
+        print(f"\nClé SSH publique de codex pour les dépôts Git\n{key}")
+    else:
+        print(f"Pour relire la clé publique de codex depuis Proxmox\n"
+              f"  pct exec {ctid} -- /bin/sh -lc 'cat {GIT_PUBLIC_KEY}'", file=sys.stderr)
 
 
 def dhcp_address(ctid):
@@ -421,15 +391,18 @@ def kvm_accessible(ctid):
 def install_android(ctid):
     if not kvm_accessible(ctid):
         raise SystemExit(f"Le compte codex du LXC {ctid} ne peut pas ouvrir /dev/kvm en lecture-écriture.")
-    print("Installation du SDK et de l’image Android dans le LXC, puis création de l’AVD…", flush=True)
+    print("Préparation du SDK Android et de l’AVD dans le LXC…", flush=True)
     subprocess.run(["pct", "exec", ctid, "--", "/bin/sh", "-lc", "systemctl start nix-daemon.socket"], check=True)
-    # Un adb déjà choisi dans le profil de codex garde la priorité.
-    install = (f"set -e\nnix profile add --priority 6 '{RELEASE_FLAKE}#android-emulator'\n"
+    # Un ancien paquet sait déjà lancer l’AVD sans fenêtre. Réutiliser son profil évite un conflit entre les deux tags.
+    install = ("set -e\n"
+               "if ! command -v prepare-android-avd >/dev/null; then\n"
+               f"  nix profile add --priority 6 '{RELEASE_FLAKE}#android-emulator'\n"
+               "fi\n"
                "prepare-android-avd\nemulator -accel-check")
     if as_codex(ctid, install).returncode:
         raise SystemExit(f"Installation Android incomplète. Après correction, relance l’assistant avec --android {ctid}.")
-    print("AVD prêt. Dans le terminal Xfce de codex, lance\n"
-          "  emulator @codex-api36 -accel on -gpu software -no-audio")
+    print("AVD prêt. Pour le démarrer sans fenêtre sous le compte codex, lance\n"
+          "  emulator @codex-api36 -no-window -accel on -gpu software -no-audio")
 
 
 def android_existing(ctid):
@@ -516,31 +489,15 @@ def main():
         *(["--dev0", KVM_DEVICE] if settings[ANDROID] == "Oui" else []),
     ], check=True)
     start_and_install_release(ctid)
-    password, public_key = desktop_credentials(ctid)
-    if settings["VPN pour VNC"]:
-        subprocess.run(["pct", "exec", ctid, "--", "/bin/sh", "-elc",
-                        'tmp=$(mktemp /etc/.codex-vnc-vpn.XXXXXXXX); trap \'rm -f -- "$tmp"\' EXIT; '
-                        'printf "%s\\n" "$1" > "$tmp"; mv -T "$tmp" /etc/codex-vnc-vpn; '
-                        'systemctl start codex-vnc-network.service', "sh", settings["VPN pour VNC"]], check=True)
     ip = str(address.ip) if address else dhcp_address(ctid)
     if ip:
-        print(f"Hôte VNC     {ip}")
+        print(f"IPv4 du LXC     {ip}")
     else:
         print(f"Pour connaître l’IPv4 attribuée par DHCP, lance dans le shell Proxmox\n"
               f"  pct exec {ctid} -- /bin/sh -lc '{READ_IPV4}'")
-    print("Port VNC     5901 (TigerVNC, TLSVnc)")
-    if password:
-        print(f"Mot de passe VNC     {password}")
-    else:
-        print(f"Le bureau n’est pas encore prêt. Vérifie son démarrage avec\n"
-              f"  pct exec {ctid} -- /bin/sh -lc 'journalctl -b _SYSTEMD_USER_UNIT=xfce-display.service -n 25'\n"
-              f"Pour relire le mot de passe une fois le bureau prêt\n"
-              f"  pct exec {ctid} -- /bin/sh -lc 'cat {VNC_PASSWORD}'", file=sys.stderr)
-    if public_key:
-        print(f"\nClé SSH publique de codex pour les dépôts Git\n{public_key}")
-    else:
-        print(f"Pour relire la clé publique de codex depuis Proxmox\n"
-              f"  pct exec {ctid} -- /bin/sh -lc 'cat {GIT_PUBLIC_KEY}'", file=sys.stderr)
+    print("Pour ouvrir un terminal sous le compte codex depuis Proxmox, lance\n"
+          f"  pct exec {ctid} -- /bin/sh -lc 'exec runuser -l codex'")
+    show_git_public_key(ctid)
 
     if settings[ANDROID] == "Oui":
         install_android(ctid)

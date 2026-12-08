@@ -1,8 +1,8 @@
 { lib, modulesPath, pkgs, ... }:
 
 let
-  desktopUser = "codex";
-  desktopUid = 1000;
+  codexUser = "codex";
+  codexUid = 1000;
   update = pkgs.callPackage ./update { };
 in
 {
@@ -12,15 +12,15 @@ in
   nix.settings.experimental-features = [ "nix-command" "flakes" ];
   nixpkgs.config.allowUnfreePredicate = pkg: lib.getName pkg == "google-chrome";
 
-  users.users.${desktopUser} = {
-    uid = desktopUid;
+  users.users.${codexUser} = {
+    uid = codexUid;
     isNormalUser = true;
     linger = true;
     extraGroups = [ "docker" ];
   };
 
   security.sudo.extraRules = [{
-    users = [ desktopUser ];
+    users = [ codexUser ];
     runAs = "root:root";
     commands = [{
       command = ''${update}/bin/update ""'';
@@ -30,12 +30,12 @@ in
 
   environment.etc."codex-remote/bashrc-default".source = ./.bashrc.d/default;
   system.userActivationScripts.codexBashrc.text = ''
-    if [[ "$UID" == ${toString desktopUid} ]]; then
+    if [[ "$UID" == ${toString codexUid} ]]; then
       ${update}/libexec/sync-bashrc /etc/codex-remote/bashrc-default
     fi
   '';
   environment.etc."bashrc.local".text = ''
-    if [[ "$EUID" == ${toString desktopUid} && -d "$HOME/.bashrc.d" ]]; then
+    if [[ "$EUID" == ${toString codexUid} && -d "$HOME/.bashrc.d" ]]; then
       source ${./scripts/load-bashrc.sh}
     fi
   '';
@@ -45,51 +45,21 @@ in
   services.tailscale = {
     enable = true;
     interfaceName = "userspace-networking";
-    extraSetFlags = [ "--operator=${desktopUser}" ];
+    extraSetFlags = [ "--operator=${codexUser}" ];
   };
 
   services.openssh.enable = false;
 
   networking.nftables.enable = true;
-  networking.firewall = {
-    enable = true;
-    extraInputRules = ''
-      include "/run/codex-vnc-network/*.nft"
-    '';
-  };
-
-  # Le bureau ne doit jamais écouter sur le LAN sans le pare-feu.
-  systemd.services."user@${toString desktopUid}" = {
-    overrideStrategy = "asDropin";
-    bindsTo = [ "nftables.service" ];
-    after = [ "nftables.service" ];
-  };
-
-  systemd.services.codex-vnc-network = {
-    description = "Autoriser le LAN et le VPN pour VNC";
-    wantedBy = [ "multi-user.target" ];
-    after = [ "nftables.service" "systemd-networkd.service" ];
-    requires = [ "nftables.service" ];
-    path = [ pkgs.iproute2 pkgs.systemd ];
-    serviceConfig = {
-      Type = "oneshot";
-      ExecStart = "${pkgs.python3}/bin/python3 ${./vnc-network.py}";
-    };
-  };
-  systemd.paths.codex-vnc-network = {
-    wantedBy = [ "multi-user.target" ];
-    pathConfig.PathChanged = [
-      "/run/systemd/netif/links" "/run/systemd/netif/leases" "/etc/codex-vnc-vpn"
-    ];
-  };
+  networking.firewall.enable = true;
 
   systemd.services.codex-ssh-key = {
-    description = "Préparer la clé SSH de ${desktopUser} pour Git";
+    description = "Préparer la clé SSH de ${codexUser} pour Git";
     wantedBy = [ "multi-user.target" ];
     path = [ pkgs.openssh ];
     serviceConfig = {
       Type = "oneshot";
-      User = desktopUser;
+      User = codexUser;
       UMask = "0077";
       RemainAfterExit = true;
     };
@@ -113,20 +83,14 @@ in
     '';
   };
 
-  services.xserver.desktopManager.xfce = {
-    enable = true;
-    enableScreensaver = false;
-  };
-  hardware.graphics.enable = true;
   fonts.enableDefaultPackages = true;
   environment.systemPackages = with pkgs; [
-    update android-tools bitwarden-cli btop bubblewrap codex firefox git google-chrome htop iceauth ripgrep xauth xinit xrdb
+    update android-tools bitwarden-cli btop bubblewrap codex git google-chrome htop ripgrep
   ];
   # Puppeteer cherche Chrome stable à cet emplacement sous Linux.
   systemd.tmpfiles.rules = [
     "L /opt/google/chrome/chrome - - - - /run/current-system/sw/bin/google-chrome-stable"
   ];
-  environment.sessionVariables.BROWSER = "firefox";
   environment.localBinInPath = true;
   programs.npm = {
     enable = true;
@@ -138,7 +102,7 @@ in
   systemd.user.services.codex-remote = {
     description = "Serveur Codex CLI pour les connexions Remote";
     wantedBy = [ "default.target" ];
-    unitConfig.ConditionUser = desktopUser;
+    unitConfig.ConditionUser = codexUser;
     wants = [ "nixos-activation.service" ];
     after = [ "nixos-activation.service" ];
     serviceConfig = {
@@ -147,43 +111,8 @@ in
     };
     script = ''
       source /etc/profile
-      export DISPLAY=:1 XAUTHORITY="$HOME/.Xauthority"
       # Le CLI utilise ce socket local pour « codex remote-control pair ».
       exec ${lib.getExe pkgs.codex} app-server --listen unix:// --remote-control
-    '';
-  };
-
-  systemd.user.services.xfce-display = {
-    description = "Bureau Xfce persistant sur l’écran TigerVNC";
-    wantedBy = [ "default.target" ];
-    unitConfig.ConditionUser = desktopUser;
-    wants = [ "nixos-activation.service" ];
-    after = [ "nixos-activation.service" ];
-    serviceConfig = {
-      Restart = "always";
-      RestartSec = 3;
-    };
-    script = ''
-      source /etc/profile
-      vnc_dir="$HOME/.config/tigervnc"
-      (
-        umask 077
-        install -d -m 700 "$vnc_dir"
-        if [[ ! -s "$vnc_dir/password" ]]; then
-          tmp=$(mktemp "$vnc_dir/.password.XXXXXXXX")
-          trap 'rm -f -- "$tmp"' EXIT
-          # VncAuth utilise huit caractères. Six octets aléatoires donnent huit caractères Base64.
-          ${pkgs.openssl}/bin/openssl rand -base64 6 > "$tmp"
-          mv -T -- "$tmp" "$vnc_dir/password"
-        fi
-        ${pkgs.tigervnc}/bin/vncpasswd -f < "$vnc_dir/password" > "$XDG_RUNTIME_DIR/vnc.passwd"
-      )
-      export DISPLAY=:1 XAUTHORITY="$HOME/.Xauthority"
-      dbus-update-activation-environment --systemd DISPLAY XAUTHORITY
-      exec ${pkgs.xinit}/bin/startx ${pkgs.xfce4-session}/bin/startxfce4 -- \
-        ${pkgs.tigervnc}/bin/Xvnc "$DISPLAY" -nolisten tcp -localhost no -UseIPv6=0 \
-        -rfbport 5901 -SecurityTypes TLSVnc -PasswordFile "$XDG_RUNTIME_DIR/vnc.passwd" \
-        -geometry 1440x900 -depth 24
     '';
   };
 }
