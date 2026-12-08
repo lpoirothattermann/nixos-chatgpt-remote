@@ -1,0 +1,492 @@
+#!/usr/bin/env python3
+import fcntl
+import hashlib
+import json
+import os
+import re
+import shlex
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from ipaddress import IPv4Address, IPv4Interface, IPv4Network
+from pathlib import Path
+
+
+READ_IPV4 = "ip -4 -o addr show dev eth0 scope global"
+RELEASE_VERSION = "v0.1.0"
+RELEASE_FLAKE = f"github:lpoirothattermann/nixos-chatgpt-remote/{RELEASE_VERSION}"
+HYDRA_BUILD = 355858381
+TEMPLATE_URL = f"https://hydra.nixos.org/build/{HYDRA_BUILD}/download/1"
+TEMPLATE_SHA256 = "1b9d807a7ff3dc9705399a56c68515e923a953b63ca3c6bc2a38faa7d922ebfa"
+CACHED_IMAGE = Path("/var/lib/vz/template/cache") / f"nixos-proxmox-lxc-{HYDRA_BUILD}_amd64.tar.xz"
+VNC_PASSWORD = "/home/codex/.config/tigervnc/password"
+GIT_PUBLIC_KEY = "/home/codex/.ssh/id_ed25519.pub"
+ANDROID = "Émulateur Android"
+ANDROID_LICENSE = "https://developer.android.com/studio/terms"
+ANDROID_MEMORY = 6144
+KVM = Path("/dev/kvm")
+KVM_DEVICE = "path=/dev/kvm,uid=1000,mode=0600"
+
+
+def dialog(*args):
+    result = subprocess.run(
+        ["whiptail", "--title", "ChatGPT Desktop · NixOS pour Proxmox", "--ok-button", "Valider",
+         "--cancel-button", "Annuler", *args],
+        stderr=subprocess.PIPE, text=True,
+    )
+    if result.returncode == 0:
+        return result.stderr
+    if result.returncode in (1, 255) and not result.stderr.strip():
+        return None
+    raise SystemExit(result.stderr.strip() or "Impossible d’afficher le menu.")
+
+
+def menu(prompt, items, selected):
+    entries = [part for pair in items.items() for part in pair]
+    return dialog("--default-item", selected, "--menu", prompt, "0", "0", "0", *entries)
+
+
+def pve_get(path, *args):
+    output = subprocess.check_output(["pvesh", "get", path, *args, "--output-format", "json"])
+    return json.loads(output)
+
+
+def matches_template(archive):
+    digest = hashlib.sha256()
+    with archive.open("rb") as source:
+        while block := source.read(1024 * 1024):
+            digest.update(block)
+    return digest.hexdigest() == TEMPLATE_SHA256
+
+
+def ensure_archive(archive):
+    try:
+        if archive != CACHED_IMAGE:
+            if not matches_template(archive):
+                raise ValueError(f"L’empreinte de {archive} diffère de celle du modèle NixOS {HYDRA_BUILD}.")
+            return
+        archive.parent.mkdir(parents=True, exist_ok=True)
+        with archive.with_suffix(".lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            if archive.is_file() and matches_template(archive):
+                return
+            print(f"Téléchargement du modèle LXC officiel de NixOS (build {HYDRA_BUILD})…", flush=True)
+            with tempfile.TemporaryDirectory(dir=archive.parent, prefix=".nixos-") as work:
+                download = Path(work) / archive.name
+                subprocess.run(["curl", "--fail", "--location", "--proto", "=https", "--proto-redir", "=https",
+                                "--retry", "3", "--connect-timeout", "20", "--speed-limit", "1024", "--speed-time", "60",
+                                "--progress-bar", "--output", download, TEMPLATE_URL], check=True)
+                if not matches_template(download):
+                    raise ValueError(f"Empreinte SHA-256 incorrecte pour le modèle NixOS {HYDRA_BUILD}.")
+                download.replace(archive)
+            print(f"Modèle vérifié et mis en cache dans {archive}.", flush=True)
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        raise SystemExit(f"Impossible d’utiliser le modèle LXC officiel. {error}") from error
+
+
+def suggested_ipv4(ctid):
+    if re.fullmatch(r"[1-9][0-9]{2}", ctid) and int(ctid) <= 254:
+        return f"192.168.1.{ctid}/24"
+    return ""
+
+
+def kvm_problem():
+    if not KVM.is_char_device():
+        return "Active KVM sur ce nœud pour rendre /dev/kvm disponible."
+    version = pve_get("/version")["version"]
+    if tuple(map(int, version.split(".")[:2])) < (8, 1):
+        return "La transmission de /dev/kvm nécessite Proxmox VE 8.1 ou ultérieur."
+    return None
+
+
+def validate(settings):
+    ctid = settings["CTID"]
+    if not re.fullmatch(r"[1-9][0-9]{2,8}", ctid):
+        return "Choisis un CTID Proxmox entre 100 et 999999999."
+    if settings[ANDROID] == "Oui":
+        problem = kvm_problem()
+        if problem:
+            return problem
+    if settings["VPN pour VNC"]:
+        try:
+            vpn = IPv4Network(settings["VPN pour VNC"])
+            private_ranges = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10")
+            if not any(vpn.subnet_of(IPv4Network(block)) for block in private_ranges):
+                raise ValueError
+        except ValueError:
+            return "Indique le sous-réseau IPv4 privé du VPN, par exemple 10.8.0.0/24, ou laisse le champ vide."
+    if settings["Mode IPv4"] == "Statique":
+        try:
+            address = IPv4Interface(settings["IPv4/CIDR"])
+            if "/" not in settings["IPv4/CIDR"]:
+                raise ValueError
+        except ValueError:
+            return "Saisis une IPv4 avec son préfixe, par exemple 192.168.1.120/24."
+        subnet = address.network
+        if subnet.prefixlen < 31 and address.ip in (subnet.network_address, subnet.broadcast_address):
+            return "Choisis une adresse d’hôte dans ce sous-réseau."
+        try:
+            gateway = IPv4Address(settings["Passerelle"])
+        except ValueError:
+            return "Saisis l’IPv4 de ta box ou de ton routeur dans Passerelle."
+        if gateway == address.ip:
+            return "Le conteneur et la passerelle doivent avoir deux adresses différentes."
+    for field, minimum in (("Cœurs", 1), ("RAM (Mio)", 16), ("Disque (Gio)", 1)):
+        value = settings[field]
+        try:
+            quantity = int(value)
+        except ValueError:
+            quantity = 0
+        if not re.fullmatch(r"[1-9][0-9]*", value) or quantity < minimum:
+            return f"Choisis un entier supérieur ou égal à {minimum} pour le champ « {field} »."
+    archive = Path(settings["Archive"])
+    if not archive.is_file() and (archive != CACHED_IMAGE or archive.exists()):
+        return f"Archive locale introuvable. Choisis un fichier ou utilise {CACHED_IMAGE} pour le téléchargement."
+    check = subprocess.run(
+        ["pvesh", "get", "/cluster/nextid", "--vmid", ctid], capture_output=True, text=True,
+    )
+    if check.returncode:
+        return f"Proxmox refuse le CTID {ctid}.\n\n{check.stderr.strip()}"
+    return None
+
+
+def configure():
+    node = socket.gethostname().split(".")[0]
+    networks = pve_get(f"/nodes/{node}/network", "--type", "any_bridge")
+    bridges = {item["iface"]: item.get("type", "") for item in networks}
+    disks = pve_get(f"/nodes/{node}/storage", "--enabled", "1")
+    stores = {
+        item["storage"]: (f"{item['type']} · {int(item['avail']) / 1024**3:.1f} Gio libres"
+                          if item.get("avail") is not None else item["type"])
+        for item in disks
+        if item.get("active") and {"rootdir", "ct-vol"}.intersection(item["content"].split(","))
+    }
+    if not bridges or not stores:
+        raise SystemExit("Ce nœud doit disposer d’un pont réseau et d’un stockage actif pour les conteneurs.")
+    try:
+        next_id = subprocess.check_output(["pvesh", "get", "/cluster/nextid"], text=True).strip()
+    except subprocess.CalledProcessError:
+        next_id = ""
+    android_available = kvm_problem() is None
+    settings = {
+        "CTID": next_id,
+        ANDROID: "Oui" if android_available else "Non",
+        "RAM (Mio)": str(ANDROID_MEMORY) if android_available else "2048",
+        "Disque (Gio)": "32",
+        "Stockage": "local-lvm" if "local-lvm" in stores else next(iter(stores)),
+        "Mode IPv4": "Statique",
+        "IPv4/CIDR": suggested_ipv4(next_id),
+        "Passerelle": "192.168.1.1",
+        "VPN pour VNC": "",
+        "Pont": "vmbr0" if "vmbr0" in bridges else next(iter(bridges)),
+        "Cœurs": "4",
+        "Archive": str(CACHED_IMAGE),
+    }
+    choices = {
+        ANDROID: {"Oui": "Installer Android 16 AOSP x86_64 avec KVM", "Non": "Bureau seul"},
+        "Stockage": stores,
+        "Pont": bridges,
+        "Mode IPv4": {"Statique": "Saisir l’adresse et la passerelle", "DHCP": "Configuration automatique"},
+    }
+    prompts = {
+        ANDROID: f"Choisis Oui pour installer Android et accepter la licence du SDK.\n{ANDROID_LICENSE}",
+        "CTID": "ID du conteneur Proxmox",
+        "RAM (Mio)": f"Mémoire vive à allouer au LXC (Mio). Avec Android, {ANDROID_MEMORY} Mio conseillés.",
+        "Disque (Gio)": "Taille du disque du LXC (Gio)",
+        "Stockage": "Sur quel stockage Proxmox créer le disque du LXC ?",
+        "Mode IPv4": "Comment attribuer l’adresse IPv4 du LXC ?",
+        "IPv4/CIDR": "Adresse IPv4 du LXC avec son préfixe (par exemple 192.168.1.120/24)",
+        "Passerelle": "IPv4 de ta box ou du routeur",
+        "VPN pour VNC": "Sous-réseau source de ton VPN (facultatif, par exemple 10.8.0.0/24). Le LAN est autorisé automatiquement.",
+        "Archive": f"Copie du modèle NixOS {HYDRA_BUILD} ou chemin du cache pour le télécharger\n{CACHED_IMAGE}",
+    }
+
+    def edit(field):
+        prompt = prompts.get(field, field)
+        if field in choices:
+            value = menu(prompt, choices[field], settings[field])
+        else:
+            value = dialog("--inputbox", prompt, "0", "0", settings[field])
+        if value is None:
+            return False
+        value = value.strip()
+        if field == "CTID" and settings["IPv4/CIDR"] == suggested_ipv4(settings["CTID"]):
+            settings["IPv4/CIDR"] = suggested_ipv4(value)
+        if field == ANDROID:
+            previous_default = str(ANDROID_MEMORY) if settings[ANDROID] == "Oui" else "2048"
+            if settings["RAM (Mio)"] == previous_default:
+                settings["RAM (Mio)"] = str(ANDROID_MEMORY) if value == "Oui" else "2048"
+        settings[field] = os.path.expanduser(value) if field == "Archive" else value
+        return True
+
+    for field in ("CTID", ANDROID, "RAM (Mio)", "Disque (Gio)", "Stockage", "Mode IPv4"):
+        if field == ANDROID and not android_available:
+            continue
+        if not edit(field):
+            return None
+    if settings["Mode IPv4"] == "Statique":
+        if not edit("IPv4/CIDR") or not edit("Passerelle"):
+            return None
+
+    while True:
+        ctid = settings["CTID"]
+        static = settings["Mode IPv4"] == "Statique"
+        rows = settings.copy()
+        rows["VPN pour VNC"] = settings["VPN pour VNC"] or "LAN uniquement"
+        if not static:
+            del rows["IPv4/CIDR"], rows["Passerelle"]
+        archive = Path(settings["Archive"])
+        rows["Archive"] = ("Télécharger depuis Hydra (NixOS)" if archive == CACHED_IMAGE and not archive.exists()
+                           else archive.name)
+        rows["Installer"] = "Créer et démarrer le conteneur"
+        field = menu(f"Nœud {node} · Sélectionne un réglage ou « Installer ».", rows, "Installer")
+        if field is None:
+            return None
+        if field == "Installer":
+            error = validate(settings)
+            if error:
+                dialog("--msgbox", error, "0", "0")
+                continue
+            network = (f"IPv4 statique  {settings['IPv4/CIDR']} sur {settings['Pont']}\n"
+                       f"Passerelle     {settings['Passerelle']}" if static
+                       else f"IPv4 par DHCP sur {settings['Pont']}")
+            vnc_networks = f"LAN et {settings['VPN pour VNC']}" if settings["VPN pour VNC"] else "LAN"
+            summary = (f"Créer devbox-{ctid} sur {node} ?\n\n{network}\n"
+                       f"Accès VNC      {vnc_networks}\n"
+                       f"Ressources     {settings['Cœurs']} cœurs, {settings['RAM (Mio)']} Mio de RAM\n"
+                       f"Disque         {settings['Disque (Gio)']} Gio sur {settings['Stockage']}")
+            if settings[ANDROID] == "Oui":
+                summary += f"\nAndroid        AVD x86_64, accès KVM pour codex\nLicence du SDK Android\n{ANDROID_LICENSE}"
+            if static:
+                summary += "\n\nVérifie que cette IP est libre et hors de la plage DHCP de ta box."
+            if dialog("--yes-button", "Créer", "--no-button", "Revenir", "--yesno",
+                      summary, "0", "0") is not None:
+                return settings
+            continue
+        edit(field)
+
+
+def desktop_credentials(ctid):
+    read = f"""
+        if test -s {VNC_PASSWORD} && ss -H -ltn4 'sport = :5901' | grep -q .; then
+            cat {VNC_PASSWORD}
+        else
+            echo
+        fi
+        if test -s {GIT_PUBLIC_KEY}; then cat {GIT_PUBLIC_KEY}; else echo; fi
+    """
+    command = ["pct", "exec", ctid, "--", "/bin/sh", "-lc", read]
+    password = public_key = None
+    print("Démarrage du bureau et préparation des identifiants…", flush=True)
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline:
+        try:
+            result = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, timeout=5)
+        except subprocess.TimeoutExpired:
+            continue
+        lines = result.stdout.decode("utf-8", errors="replace").splitlines()
+        if result.returncode == 0 and len(lines) == 2:
+            password = lines[0] if re.fullmatch(r"[A-Za-z0-9+/]{8}", lines[0]) else None
+            public_key = lines[1] if lines[1].isprintable() and re.fullmatch(
+                r"ssh-ed25519 [A-Za-z0-9+/]{68}(?: .*)?", lines[1]) else None
+            if password and public_key:
+                break
+        time.sleep(2)
+    return password, public_key
+
+
+def dhcp_address(ctid):
+    try:
+        result = subprocess.run(["pct", "exec", ctid, "--", "/bin/sh", "-lc", READ_IPV4],
+                                stdin=subprocess.DEVNULL, capture_output=True, timeout=5)
+    except subprocess.TimeoutExpired:
+        return None
+    if result.returncode == 0:
+        match = re.search(rb"\binet ([0-9.]+)/", result.stdout)
+        if match:
+            return match[1].decode("ascii")
+    return None
+
+
+def as_codex(ctid, command, **kwargs):
+    return subprocess.run(
+        ["pct", "exec", ctid, "--", "/bin/sh", "-lc", 'exec runuser -l codex -c "$1"', "sh", command],
+        **kwargs,
+    )
+
+
+def start_and_install_release(ctid):
+    bootstrap = (
+        "set -e\n"
+        "systemctl start network-online.target nix-daemon.socket\n"
+        'NIX_CONFIG="extra-experimental-features = nix-command flakes" '
+        'nixos-rebuild switch --no-update-lock-file --flake "$1"\n'
+        'exec /run/current-system/sw/bin/update --release "$2"'
+    )
+    command = ["pct", "exec", ctid, "--", "/bin/sh", "-lc", bootstrap, "sh", f"{RELEASE_FLAKE}#devbox", RELEASE_VERSION]
+    resume = f"Pour appliquer {RELEASE_VERSION} au LXC {ctid} démarré, lance\n{shlex.join(command)}"
+    if subprocess.run(["pct", "start", ctid]).returncode:
+        raise SystemExit(f"LXC {ctid} créé. Après correction, lance « pct start {ctid} ».\n{resume}")
+    print(f"Application de {RELEASE_VERSION} dans le LXC {ctid}…", flush=True)
+    # pct start rend la main avant que NixOS ait créé /bin/sh et démarré systemd.
+    deadline = time.monotonic() + 120
+    ready = ["pct", "exec", ctid, "--", "/bin/sh", "-lc", "test -S /run/systemd/private"]
+    while subprocess.run(ready, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
+        if time.monotonic() >= deadline:
+            raise SystemExit(f"Le LXC {ctid} ne répond pas après deux minutes. Vérifie sa console Proxmox.\n{resume}")
+        time.sleep(1)
+    if subprocess.run(command).returncode:
+        raise SystemExit(f"Installation interrompue.\n{resume}")
+
+
+def existing_config(ctid):
+    node = socket.gethostname().split(".")[0]
+    config = pve_get(f"/nodes/{node}/lxc/{ctid}/config")
+    if config.get("ostype") != "nixos" or as_codex(ctid, 'test "$(id -u)" = 1000', capture_output=True).returncode:
+        raise SystemExit(f"Le LXC {ctid} doit être démarré sous NixOS avec le compte codex d’UID 1000.")
+    return config
+
+
+def kvm_accessible(ctid):
+    return as_codex(ctid, "test -c /dev/kvm && : <> /dev/kvm", capture_output=True).returncode == 0
+
+
+def install_android(ctid):
+    if not kvm_accessible(ctid):
+        raise SystemExit(f"Le compte codex du LXC {ctid} ne peut pas ouvrir /dev/kvm en lecture-écriture.")
+    print("Installation du SDK et de l’image Android dans le LXC, puis création de l’AVD…", flush=True)
+    subprocess.run(["pct", "exec", ctid, "--", "/bin/sh", "-lc", "systemctl start nix-daemon.socket"], check=True)
+    # Un adb déjà choisi dans le profil de codex garde la priorité.
+    install = (f"set -e\nnix profile add --priority 6 '{RELEASE_FLAKE}#android-emulator'\n"
+               "prepare-android-avd\nemulator -accel-check")
+    if as_codex(ctid, install).returncode:
+        raise SystemExit(f"Installation Android incomplète. Après correction, relance l’assistant avec --android {ctid}.")
+    print("AVD prêt. Dans le terminal Xfce de codex, lance\n"
+          "  emulator @codex-api36 -accel on -gpu software -no-audio")
+
+
+def android_existing(ctid):
+    problem = kvm_problem()
+    if problem:
+        raise SystemExit(problem)
+    config = existing_config(ctid)
+    changes = []
+    summary = f"Installer l’AVD Android 16 dans le LXC {ctid} ?\n"
+    if not kvm_accessible(ctid):
+        devices = {k: v for k, v in config.items() if re.fullmatch(r"dev\d+", k)}
+        slot = next((k for k, v in devices.items() if {"/dev/kvm", "path=/dev/kvm"} & set(v.split(","))), None)
+        if slot is None:
+            slot = next((f"dev{i}" for i in range(256) if f"dev{i}" not in devices), None)
+        if slot is None:
+            raise SystemExit("Aucun emplacement de périphérique libre dans ce LXC.")
+        changes.extend([f"--{slot}", KVM_DEVICE])
+        summary += f"\nProxmox transmettra /dev/kvm à codex (UID 1000) via {slot}."
+    memory = int(config.get("memory", 512))
+    if memory < ANDROID_MEMORY:
+        changes.extend(["--memory", str(ANDROID_MEMORY)])
+        summary += f"\nLa RAM passera de {memory} à {ANDROID_MEMORY} Mio."
+    summary += f"\n\nEn choisissant Installer, tu acceptes la licence du SDK Android.\n{ANDROID_LICENSE}"
+    if dialog("--yes-button", "Installer", "--no-button", "Annuler", "--yesno", summary, "0", "0") is None:
+        return
+    if changes:
+        subprocess.run(["pct", "set", ctid, "--digest", config["digest"], *changes], check=True)
+    if not kvm_accessible(ctid):
+        prompt = f"Proxmox doit appliquer /dev/kvm au LXC {ctid}. Arrêter puis redémarrer ce LXC maintenant ?"
+        if dialog("--yes-button", "Redémarrer", "--no-button", "Plus tard", "--yesno", prompt, "0", "0") is None:
+            raise SystemExit(f"Après le prochain arrêt et démarrage du LXC, relance l’assistant avec --android {ctid}.")
+        subprocess.run(["pct", "shutdown", ctid, "--timeout", "60"], check=True)
+        subprocess.run(["pct", "start", ctid], check=True)
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline and not kvm_accessible(ctid):
+            time.sleep(1)
+    install_android(ctid)
+
+
+def main():
+    args = sys.argv[1:]
+    if args and (len(args) != 2 or args[0] != "--android"
+                 or not re.fullmatch(r"[1-9][0-9]{2,8}", args[1])):
+        raise SystemExit("Utilisation : installer-proxmox [--android CTID]")
+    if os.geteuid() != 0 or not shutil.which("pct") or not shutil.which("pvesh"):
+        raise SystemExit("Lance cet assistant en root dans le Shell de ton nœud Proxmox.")
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        raise SystemExit("Ouvre un terminal interactif sur ton nœud Proxmox.")
+    if not shutil.which("whiptail"):
+        print("Installation de whiptail pour afficher le menu…", flush=True)
+        if subprocess.run(["apt-get", "install", "-y", "--no-install-recommends", "whiptail"]).returncode:
+            raise SystemExit("Impossible d’installer whiptail. Vérifie les dépôts APT du nœud et relance l’assistant.")
+    if args:
+        android_existing(args[1])
+        return
+    settings = configure()
+    if settings is None:
+        return
+    ctid = settings["CTID"]
+    network = f"name=eth0,bridge={settings['Pont']}"
+    address = None
+    if settings["Mode IPv4"] == "Statique":
+        address = IPv4Interface(settings["IPv4/CIDR"])
+        network += f",ip={address},gw={settings['Passerelle']}"
+    else:
+        network += ",ip=dhcp"
+    archive = Path(settings["Archive"])
+    ensure_archive(archive)
+    print(f"Création du LXC {ctid} à partir de l’archive NixOS…", flush=True)
+    subprocess.run([
+        "pct", "create", ctid, str(archive.resolve()),
+        "--hostname", f"devbox-{ctid}", "--ostype", "nixos", "--arch", "amd64",
+        "--unprivileged", "1", "--features", "nesting=1,keyctl=1", "--onboot", "1",
+        "--cores", settings["Cœurs"], "--memory", settings["RAM (Mio)"],
+        "--rootfs", f"{settings['Stockage']}:{settings['Disque (Gio)']}",
+        "--net0", network,
+        *(["--dev0", KVM_DEVICE] if settings[ANDROID] == "Oui" else []),
+    ], check=True)
+    start_and_install_release(ctid)
+    password, public_key = desktop_credentials(ctid)
+    if settings["VPN pour VNC"]:
+        subprocess.run(["pct", "exec", ctid, "--", "/bin/sh", "-elc",
+                        'tmp=$(mktemp /etc/.codex-vnc-vpn.XXXXXXXX); trap \'rm -f -- "$tmp"\' EXIT; '
+                        'printf "%s\\n" "$1" > "$tmp"; mv -T "$tmp" /etc/codex-vnc-vpn; '
+                        'systemctl start codex-vnc-network.service', "sh", settings["VPN pour VNC"]], check=True)
+    ip = str(address.ip) if address else dhcp_address(ctid)
+    if ip:
+        print(f"Hôte VNC     {ip}")
+    else:
+        print(f"Pour connaître l’IPv4 attribuée par DHCP, lance dans le shell Proxmox\n"
+              f"  pct exec {ctid} -- /bin/sh -lc '{READ_IPV4}'")
+    print("Port VNC     5901 (TigerVNC, TLSVnc)")
+    if password:
+        print(f"Mot de passe VNC     {password}")
+    else:
+        print(f"Le bureau n’est pas encore prêt. Vérifie son démarrage avec\n"
+              f"  pct exec {ctid} -- /bin/sh -lc 'journalctl -b _SYSTEMD_USER_UNIT=xfce-display.service -n 25'\n"
+              f"Pour relire le mot de passe une fois le bureau prêt\n"
+              f"  pct exec {ctid} -- /bin/sh -lc 'cat {VNC_PASSWORD}'", file=sys.stderr)
+    print("\nDepuis ton réseau privé, ouvre le bureau dans ton client VNC. Connecte-toi à ChatGPT Desktop, "
+          "puis ouvre Paramètres → Connexions pour appairer ton appareil.")
+    if public_key:
+        print(f"\nClé SSH publique de codex pour les dépôts Git\n{public_key}")
+    else:
+        print(f"Pour relire la clé publique de codex depuis Proxmox\n"
+              f"  pct exec {ctid} -- /bin/sh -lc 'cat {GIT_PUBLIC_KEY}'", file=sys.stderr)
+
+    if settings[ANDROID] == "Oui":
+        install_android(ctid)
+
+    print("\nPour connecter ce LXC à Tailscale, scanne le QR code avec ton téléphone ou ouvre le lien affiché.",
+          flush=True)
+    if as_codex(ctid, "tailscale up --qr --timeout=2m").returncode:
+        print(f"Le LXC {ctid} est installé. Pour reprendre la connexion Tailscale depuis le shell Proxmox, lance\n"
+              f"  pct exec {ctid} -- /bin/sh -lc 'runuser -l codex -c \"tailscale up --qr\"'", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except subprocess.CalledProcessError as error:
+        sys.exit(f"Échec de la commande Proxmox « {error.cmd[0]} {error.cmd[1]} » (code {error.returncode}).")
+    except KeyboardInterrupt:
+        sys.exit(130)
