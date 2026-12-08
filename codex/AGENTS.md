@@ -20,5 +20,5 @@ When using Plan mode or otherwise asking the user for input, wait indefinitely f
 
 - Pour un test Android, utilise l’AVD `codex-api36`. Vérifie avec `adb devices` si un émulateur tourne déjà. Si `adb -e emu avd name` renvoie `codex-api36`, réutilise cette instance.
 - Si l’AVD est arrêté, lance `emulator @codex-api36 -no-window -accel on -gpu software -no-audio` en arrière-plan sous le compte `codex`, puis pilote-le avec `adb`.
-- Avant de lancer les tests, attends que `adb -e shell getprop sys.boot_completed` renvoie `1`.
+- Avant d’installer ou d’ouvrir l’application, lance `wait-android-ready` et vérifie que la commande réussit.
 - Si une capture aide à expliquer le résultat, utilise `adb -e exec-out screencap -p > capture.png` et joins-la à ta réponse.

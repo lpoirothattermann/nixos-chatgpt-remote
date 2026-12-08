@@ -68,7 +68,9 @@ En mode `userspace-networking`, Tailscale relaie les connexions entrantes autori
 
 ## Environnement de développement
 
-`codex` dispose de Git, CMake, Node.js 26 LTS avec npm et pnpm, ripgrep, Android Debug Bridge (`adb`), Docker Engine et Docker Compose. Lance `lazygit` dans un dépôt Git ou `lazydocker` pour voir les conteneurs et leurs journaux. Pour surveiller les processus du LXC, lance `btop` ou `htop`. Dans un projet qui fournit un `compose.yaml`, lance `docker compose up -d`. Le groupe `docker` donne à `codex` des droits équivalents à root dans le conteneur. [Accès au moteur Docker](https://docs.docker.com/engine/install/linux-postinstall/#manage-docker-as-a-non-root-user)
+`codex` dispose de Git, CMake, Python 3 (`python3`), Node.js avec npm et pnpm, ripgrep, Android Debug Bridge (`adb`), Docker Engine et Docker Compose. Node 24 et 26 sont préinstallés. Dans un projet, `node`, `npm` et `npx` suivent la version déclarée dans `.nvmrc` ou `.node-version`, y compris depuis un sous-dossier. La version par défaut est Node 26. [Gestion de Node avec mise](https://mise.jdx.dev/lang/node.html)
+
+Lance `lazygit` dans un dépôt Git ou `lazydocker` pour voir les conteneurs et leurs journaux. Pour surveiller les processus du LXC, lance `btop` ou `htop`. Dans un projet qui fournit un `compose.yaml`, lance `docker compose up -d`. Le groupe `docker` donne à `codex` des droits équivalents à root dans le conteneur. [Accès au moteur Docker](https://docs.docker.com/engine/install/linux-postinstall/#manage-docker-as-a-non-root-user)
 
 Une clé SSH Ed25519 pour les dépôts Git est créée au premier démarrage. L’assistant affiche la clé publique, que tu peux aussi relire avec la commande suivante.
 
@@ -114,7 +116,7 @@ L’option **Émulateur Android** fournit à Gradle la plateforme SDK Android 17
 
 L’assistant utilise la transmission de périphérique de Proxmox VE 8.1 ou ultérieur pour donner à `codex` accès à `/dev/kvm`. Le nœud doit disposer de la virtualisation matérielle Intel VT-x ou AMD-V. Les composants du SDK sont téléchargés après acceptation de la licence. [Périphériques LXC dans Proxmox](https://pve.proxmox.com/pve-docs/pct.1.html) · [Accélération Android](https://developer.android.com/studio/run/emulator-acceleration) · [Licence du SDK](https://developer.android.com/studio/terms)
 
-L’option Android autorise le LXC à utiliser jusqu’à 4 Gio du swap du nœud Proxmox pour les pics de compilation. Avec 8 Gio de RAM ou moins, Gradle utilise un seul worker et compile Kotlin dans le même processus pour laisser de la mémoire à l’émulateur et aux services du projet.
+L’option Android autorise le LXC à utiliser jusqu’à 4 Gio du swap du nœud Proxmox pour les pics de compilation. Avec 8 Gio de RAM ou moins, Gradle utilise un seul worker et compile Kotlin dans le même processus. Le profil limite le tas Java à 2 Gio et les métadonnées des classes (Metaspace) à 2 Gio. Tu peux adapter ces limites avec `-Dorg.gradle.jvmargs` lors de l’appel à Gradle. [Mémoire de Gradle pour les compilations Android](https://developer.android.com/build/optimize-your-build)
 
 Pour ajouter Android à un LXC existant ou mettre à niveau le SDK installé par la version 0.7.0, lance cette commande dans le shell Proxmox avec le CTID du conteneur concerné. L’assistant propose de porter la RAM à 8 Gio et la limite de swap à 4 Gio si leurs valeurs sont inférieures. Il réutilise les données de l’appareil virtuel existant.
 
@@ -124,13 +126,21 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/lpoirothattermann/nixos-
 
 Si le LXC a été créé avec le disque de 32 Gio, tu peux le porter à 64 Gio depuis Proxmox avec `pct resize CTID rootfs 64G`.
 
-Dans le terminal de `codex`, lance l’émulateur avec le rendu logiciel et l’accélération KVM. Le paquet active le mode sans fenêtre par défaut. L’option explicite `-no-window` permet d’utiliser la même commande sur un LXC où le paquet Android a été installé avec une ancienne version.
+Dans le terminal de `codex`, lance l’émulateur avec le rendu logiciel et l’accélération KVM. Le paquet active le mode sans fenêtre et désactive l’animation de démarrage. [Options de l’émulateur Android](https://developer.android.com/studio/run/emulator-commandline)
 
 ```sh
 emulator @codex-api36 -no-window -accel on -gpu software -no-audio
 ```
 
-Dans un deuxième terminal du compte `codex`, `adb devices` liste l’émulateur et `adb -e shell getprop sys.boot_completed` affiche `1` une fois Android démarré. Pour récupérer une capture, lance `adb -e exec-out screencap -p > capture.png`. Les données de l’AVD persistent dans `~/.android/avd/`. [Commandes Android Emulator](https://developer.android.com/studio/run/emulator-commandline) · [Captures avec adb](https://developer.android.com/tools/adb#screencap)
+Dans un deuxième terminal du compte `codex`, lance la commande suivante avant d’installer ou d’ouvrir l’application.
+
+```sh
+wait-android-ready
+```
+
+La commande attend le déverrouillage d’Android et le traitement des événements de démarrage. Si Android signale que l’interface système, la téléphonie ou Bluetooth ne répond pas, elle choisit « Attendre » une fois pour le service concerné. Elle renvoie une erreur si le blocage persiste ou si l’application elle-même ne répond pas.
+
+Pour récupérer une capture, lance `adb -e exec-out screencap -p > capture.png`. Pour arrêter proprement l’émulateur, utilise `adb -e emu kill`. Quick Boot peut alors reprendre depuis l’instantané au démarrage suivant. Les données de l’AVD persistent dans `~/.android/avd/`. [Instantanés Android](https://developer.android.com/studio/run/emulator-snapshots) · [Captures avec adb](https://developer.android.com/tools/adb#screencap)
 
 ## Construire le système
 

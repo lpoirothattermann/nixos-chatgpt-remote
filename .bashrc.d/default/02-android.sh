@@ -9,6 +9,7 @@ if [[ -d "$_android_profile/sdk" ]]; then
     read -r _ _android_ram_kib _ < /proc/meminfo
     if (( _android_ram_kib <= 8 * 1024 * 1024 )); then
         _android_options+=(-Dorg.gradle.workers.max=1 -Dorg.gradle.project.kotlin.compiler.execution.strategy=in-process)
+        _android_options+=("-Dorg.gradle.jvmargs='-Xmx2g -XX:MaxMetaspaceSize=2g -Dfile.encoding=UTF-8'")
     fi
     for _android_option in "${_android_options[@]}"; do
         if [[ "${GRADLE_OPTS:-}" != *"${_android_option%%=*}="* ]]; then

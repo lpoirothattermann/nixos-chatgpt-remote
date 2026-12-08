@@ -4,6 +4,9 @@ let
   codexUser = "codex";
   codexUid = 1000;
   update = pkgs.callPackage ./update { };
+  nodeShims = pkgs.linkFarm "project-node-shims" (map
+    (name: { name = "bin/${name}"; path = lib.getExe pkgs.mise; })
+    [ "node" "npm" "npx" ]);
 in
 {
   imports = [ (modulesPath + "/virtualisation/proxmox-lxc.nix") ];
@@ -86,7 +89,7 @@ in
   fonts.enableDefaultPackages = true;
   environment.systemPackages = with pkgs; [
     update android-tools bitwarden-cli btop bubblewrap cmake codex git google-chrome
-    htop lazydocker lazygit pnpm ripgrep
+    htop lazydocker lazygit mise pnpm python3 ripgrep (lib.hiPrio nodeShims)
   ];
   # Puppeteer cherche Chrome stable à cet emplacement sous Linux.
   systemd.tmpfiles.rules = [
@@ -98,6 +101,20 @@ in
     package = pkgs.nodejs_26;
     npmrc = ''prefix = ''${HOME}/.local'';
   };
+  environment.etc."mise/config.toml".text = ''
+    [tools]
+    node = "26"
+
+    [tool_alias.node.versions]
+    ${lib.concatMapStringsSep "\n" (node:
+      lib.concatMapStringsSep "\n" (version: ''"${version}" = "path:${node}"'')
+        [ (lib.versions.major node.version) (lib.versions.majorMinor node.version) node.version ]
+    ) [ pkgs.nodejs_24 pkgs.nodejs_26 ]}
+
+    [settings]
+    idiomatic_version_file_enable_tools = ["node"]
+    node.compile = false
+  '';
 
   programs.nix-ld.enable = true;
 

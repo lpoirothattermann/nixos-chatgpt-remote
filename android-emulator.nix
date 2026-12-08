@@ -54,7 +54,9 @@ pkgs.runCommand "codex-android-emulator" { nativeBuildInputs = [ pkgs.makeWrappe
   mkdir -p "$out/bin"
   makeWrapper ${sdkRoot}/emulator/emulator "$out/bin/emulator" \
     --set ANDROID_HOME ${sdkRoot} --set ANDROID_SDK_ROOT ${sdkRoot} \
-    --add-flags "-no-window"
+    --add-flags "-no-window -no-boot-anim"
+  makeWrapper ${pkgs.python3}/bin/python3 "$out/bin/wait-android-ready" \
+    --add-flags "${./scripts/wait-android-ready.py}" --prefix PATH : ${sdk}/bin
   ln -s ${sdk}/bin/adb "$out/bin/adb"
   ln -s ${prepareAvd} "$out/bin/prepare-android-avd"
   ln -s ${sdkRoot} "$out/sdk"
