@@ -1,19 +1,30 @@
 { pkgs }:
 
 let
-  api = "36";
-  avd = "codex-api${api}";
-  sdk = (pkgs.androidenv.composeAndroidPackages {
-    cmdLineToolsVersion = "19.0";
-    platformVersions = [ api ];
+  emulatorApi = "36";
+  avd = "codex-api${emulatorApi}";
+  buildTools = "37.0.0";
+  compose = pkgs.androidenv.composeAndroidPackages;
+  # Prendre uniquement l’image d’Android 16 pour l’AVD. Gradle compile avec l’API 37.
+  image = builtins.head (compose {
+    platformVersions = [ emulatorApi ];
     systemImageTypes = [ "default" ];
     abiVersions = [ "x86_64" ];
+  }).system-images;
+  sdk = (compose {
+    cmdLineToolsVersion = "19.0";
+    platformVersions = [ "37" ];
     includeEmulator = true;
-    includeSystemImages = true;
-    includeCmake = false;
-    buildToolsVersions = [ ];
+    cmakeVersions = [ "3.22.1" ];
+    buildToolsVersions = [ "36.0.0" buildTools ];
+    includeNDK = true;
+    ndkVersion = "27.1.12297006";
     toolsVersion = null;
-  }).androidsdk;
+  }).androidsdk.override (args: {
+    postInstall = args.postInstall + ''
+      ln -s ${image}/libexec/android-sdk/system-images "$ANDROID_HOME/system-images"
+    '';
+  });
   sdkRoot = "${sdk}/libexec/android-sdk";
   prepareAvd = pkgs.writeShellScript "prepare-android-avd" ''
     set -eu
@@ -33,7 +44,7 @@ let
     fi
     unset ANDROID_HOME ANDROID_SDK_ROOT JAVA_HOME
     if ! printf 'no\n' | ${sdk}/bin/avdmanager create avd --name ${avd} \
-      --path "$data" --package 'system-images;android-${api};default;x86_64' --device pixel_2; then
+      --path "$data" --package 'system-images;android-${emulatorApi};default;x86_64' --device pixel_2; then
       rm -rf -- "$ini" "$data"
       exit 1
     fi
@@ -46,4 +57,7 @@ pkgs.runCommand "codex-android-emulator" { nativeBuildInputs = [ pkgs.makeWrappe
     --add-flags "-no-window"
   ln -s ${sdk}/bin/adb "$out/bin/adb"
   ln -s ${prepareAvd} "$out/bin/prepare-android-avd"
+  ln -s ${sdkRoot} "$out/sdk"
+  ln -s ${pkgs.jdk17.home} "$out/jdk"
+  ln -s ${sdkRoot}/build-tools/${buildTools}/aapt2 "$out/bin/aapt2"
 ''

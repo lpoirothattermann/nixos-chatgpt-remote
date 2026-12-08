@@ -9,6 +9,7 @@ let
 in
 runCommand "codex-remote-update" { meta.mainProgram = "update"; } ''
   install -Dm755 ${./update.py} "$out/bin/update"
+  install -Dm755 ${./install-android.sh} "$out/bin/install-codex-android"
   substituteInPlace "$out/bin/update" \
     --replace-fail '#!/usr/bin/env python3' '#!${python3}/bin/python3 -I'
   install -Dm444 ${./sync-agents.sh} "$out/libexec/sync-agents.sh"

@@ -62,7 +62,7 @@ def activate(target, revision):
         PENDING.unlink()
 
 
-def sync_files(account, release):
+def sync_user_environment(account, release):
     libexec = (CURRENT / "sw/bin/update").resolve(strict=True).parents[1] / "libexec"
     credentials = dict(user=account.pw_uid, group=account.pw_gid, extra_groups=[],
                        env={**os.environ, "HOME": account.pw_dir, "USER": "codex", "LOGNAME": "codex"})
@@ -75,7 +75,17 @@ def sync_files(account, release):
         text=True, **credentials,
     )
     changes = subprocess.check_output([libexec / "sync-bashrc", BASHRC_DEFAULTS], **credentials)
-    return agents_changed, output.strip() == "installé", bool(changes)
+    home = Path(account.pw_dir)
+    profile = home / ".local/state/nix/profiles/codex-android"
+    legacy_avd = home / ".nix-profile/bin/prepare-android-avd"
+    install_android = CURRENT / "sw/bin/install-codex-android"
+    android_changed = False
+    if install_android.is_file() and (profile.exists() or legacy_avd.is_file()):
+        previous = profile.resolve()
+        subprocess.run([install_android, f"github:{REPOSITORY}/{release['revision']}"],
+                       check=True, **credentials)
+        android_changed = profile.resolve() != previous
+    return agents_changed, output.strip() == "installé", bool(changes), android_changed
 
 
 def main():
@@ -102,17 +112,21 @@ def main():
         if switch:
             print("Mise à jour de la configuration NixOS…", flush=True)
             activate(target, release["revision"])
-        agents_changed, skills_changed, bashrc_changed = sync_files(account, release)
+        agents_changed, skills_changed, bashrc_changed, android_changed = sync_user_environment(account, release)
         if switch:
             print("Configuration NixOS à jour.")
         if agents_changed:
             print("Consignes AGENTS.md mises à jour. Ouvre un nouveau chat pour les charger.")
         if skills_changed:
             print("Skills par défaut mis à jour.")
+        if android_changed:
+            print("SDK Android mis à jour.")
         if bashrc_changed:
-            print("Scripts Bash par défaut mis à jour. Pour les charger dans Codex Remote, "
-                  "lance systemctl --user restart codex-remote.service depuis le terminal de codex.")
-        if not switch and not agents_changed and not skills_changed and not bashrc_changed:
+            print("Scripts Bash par défaut mis à jour.")
+        if bashrc_changed or android_changed:
+            print("Pour charger l’environnement dans Codex Remote, lance systemctl --user restart "
+                  "codex-remote.service depuis le terminal de codex.")
+        if not any((switch, agents_changed, skills_changed, bashrc_changed, android_changed)):
             print("Déjà à jour.")
 
 

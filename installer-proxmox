@@ -16,7 +16,7 @@ from pathlib import Path
 
 
 READ_IPV4 = "ip -4 -o addr show dev eth0 scope global"
-RELEASE_VERSION = "v0.7.0"
+RELEASE_VERSION = "v0.8.0"
 RELEASE_FLAKE = f"github:lpoirothattermann/nixos-chatgpt-remote/{RELEASE_VERSION}"
 HYDRA_BUILD = 355858381
 TEMPLATE_URL = f"https://hydra.nixos.org/build/{HYDRA_BUILD}/download/1"
@@ -25,7 +25,8 @@ CACHED_IMAGE = Path("/var/lib/vz/template/cache") / f"nixos-proxmox-lxc-{HYDRA_B
 GIT_PUBLIC_KEY = "/home/codex/.ssh/id_ed25519.pub"
 ANDROID = "Émulateur Android"
 ANDROID_LICENSE = "https://developer.android.com/studio/terms"
-ANDROID_MEMORY = 6144
+DEFAULT_MEMORY = 8192
+ANDROID_SWAP = 4096
 KVM = Path("/dev/kvm")
 KVM_DEVICE = "path=/dev/kvm,uid=1000,mode=0600"
 
@@ -165,8 +166,8 @@ def configure():
     settings = {
         "CTID": next_id,
         ANDROID: "Oui" if android_available else "Non",
-        "RAM (Mio)": str(ANDROID_MEMORY) if android_available else "2048",
-        "Disque (Gio)": "32",
+        "RAM (Mio)": str(DEFAULT_MEMORY),
+        "Disque (Gio)": "64",
         "Stockage": "local-lvm" if "local-lvm" in stores else next(iter(stores)),
         "Mode IPv4": "Statique",
         "IPv4/CIDR": suggested_ipv4(next_id),
@@ -184,7 +185,7 @@ def configure():
     prompts = {
         ANDROID: f"Choisis Oui pour installer Android et accepter la licence du SDK.\n{ANDROID_LICENSE}",
         "CTID": "ID du conteneur Proxmox",
-        "RAM (Mio)": f"Mémoire vive à allouer au LXC (Mio). Avec Android, {ANDROID_MEMORY} Mio conseillés.",
+        "RAM (Mio)": "Mémoire vive à allouer au LXC (Mio)",
         "Disque (Gio)": "Taille du disque du LXC (Gio)",
         "Stockage": "Sur quel stockage Proxmox créer le disque du LXC ?",
         "Mode IPv4": "Comment attribuer l’adresse IPv4 du LXC ?",
@@ -204,10 +205,6 @@ def configure():
         value = value.strip()
         if field == "CTID" and settings["IPv4/CIDR"] == suggested_ipv4(settings["CTID"]):
             settings["IPv4/CIDR"] = suggested_ipv4(value)
-        if field == ANDROID:
-            previous_default = str(ANDROID_MEMORY) if settings[ANDROID] == "Oui" else "2048"
-            if settings["RAM (Mio)"] == previous_default:
-                settings["RAM (Mio)"] = str(ANDROID_MEMORY) if value == "Oui" else "2048"
         settings[field] = os.path.expanduser(value) if field == "Archive" else value
         return True
 
@@ -245,7 +242,8 @@ def configure():
                        f"Ressources     {settings['Cœurs']} cœurs, {settings['RAM (Mio)']} Mio de RAM\n"
                        f"Disque         {settings['Disque (Gio)']} Gio sur {settings['Stockage']}")
             if settings[ANDROID] == "Oui":
-                summary += f"\nAndroid        AVD x86_64, accès KVM pour codex\nLicence du SDK Android\n{ANDROID_LICENSE}"
+                summary += (f"\nAndroid        AVD x86_64, accès KVM pour codex, {ANDROID_SWAP} Mio de swap"
+                            f"\nLicence du SDK Android\n{ANDROID_LICENSE}")
             if static:
                 summary += "\n\nVérifie que cette IP est libre et hors de la plage DHCP de ta box."
             if dialog("--yes-button", "Créer", "--no-button", "Revenir", "--yesno",
@@ -393,12 +391,13 @@ def install_android(ctid):
         raise SystemExit(f"Le compte codex du LXC {ctid} ne peut pas ouvrir /dev/kvm en lecture-écriture.")
     print("Préparation du SDK Android et de l’AVD dans le LXC…", flush=True)
     subprocess.run(["pct", "exec", ctid, "--", "/bin/sh", "-lc", "systemctl start nix-daemon.socket"], check=True)
-    # Un ancien paquet sait déjà lancer l’AVD sans fenêtre. Réutiliser son profil évite un conflit entre les deux tags.
+    if as_codex(ctid, "command -v install-codex-android >/dev/null").returncode:
+        subprocess.run(["pct", "exec", ctid, "--", "/bin/sh", "-lc",
+                        f"update --release {RELEASE_VERSION}"], check=True)
     install = ("set -e\n"
-               "if ! command -v prepare-android-avd >/dev/null; then\n"
-               f"  nix profile add --priority 6 '{RELEASE_FLAKE}#android-emulator'\n"
-               "fi\n"
-               "prepare-android-avd\nemulator -accel-check")
+               f"install-codex-android '{RELEASE_FLAKE}'\n"
+               'profile="$HOME/.local/state/nix/profiles/codex-android"\n'
+               '"$profile/bin/prepare-android-avd"\n"$profile/bin/emulator" -accel-check')
     if as_codex(ctid, install).returncode:
         raise SystemExit(f"Installation Android incomplète. Après correction, relance l’assistant avec --android {ctid}.")
     print("AVD prêt. Pour le démarrer sans fenêtre sous le compte codex, lance\n"
@@ -422,9 +421,13 @@ def android_existing(ctid):
         changes.extend([f"--{slot}", KVM_DEVICE])
         summary += f"\nProxmox transmettra /dev/kvm à codex (UID 1000) via {slot}."
     memory = int(config.get("memory", 512))
-    if memory < ANDROID_MEMORY:
-        changes.extend(["--memory", str(ANDROID_MEMORY)])
-        summary += f"\nLa RAM passera de {memory} à {ANDROID_MEMORY} Mio."
+    if memory < DEFAULT_MEMORY:
+        changes.extend(["--memory", str(DEFAULT_MEMORY)])
+        summary += f"\nLa RAM passera de {memory} à {DEFAULT_MEMORY} Mio."
+    swap = int(config.get("swap", 512))
+    if swap < ANDROID_SWAP:
+        changes.extend(["--swap", str(ANDROID_SWAP)])
+        summary += f"\nLe swap passera de {swap} à {ANDROID_SWAP} Mio."
     summary += f"\n\nEn choisissant Installer, tu acceptes la licence du SDK Android.\n{ANDROID_LICENSE}"
     if dialog("--yes-button", "Installer", "--no-button", "Annuler", "--yesno", summary, "0", "0") is None:
         return
@@ -440,6 +443,8 @@ def android_existing(ctid):
         while time.monotonic() < deadline and not kvm_accessible(ctid):
             time.sleep(1)
     install_android(ctid)
+    print("Ouvre un nouveau terminal codex pour utiliser le SDK. Pour le charger aussi dans Codex Remote, "
+          "lance entre deux tâches\n  XDG_RUNTIME_DIR=/run/user/1000 systemctl --user restart codex-remote.service")
 
 
 def main():
@@ -486,7 +491,7 @@ def main():
         "--cores", settings["Cœurs"], "--memory", settings["RAM (Mio)"],
         "--rootfs", f"{settings['Stockage']}:{settings['Disque (Gio)']}",
         "--net0", network,
-        *(["--dev0", KVM_DEVICE] if settings[ANDROID] == "Oui" else []),
+        *(["--dev0", KVM_DEVICE, "--swap", str(ANDROID_SWAP)] if settings[ANDROID] == "Oui" else []),
     ], check=True)
     start_and_install_release(ctid)
     ip = str(address.ip) if address else dhcp_address(ctid)

@@ -10,16 +10,16 @@ Depuis le **Shell** du nœud Proxmox `amd64`, lance l’assistant en tant que `r
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/lpoirothattermann/nixos-chatgpt-remote/main/install.sh)"
 ```
 
-L’assistant propose le prochain CTID libre et **32 Gio de disque**. Si le nœud dispose de `/dev/kvm`, tu peux installer l’émulateur Android. La RAM proposée est de **6 144 Mio avec Android** ou **2 048 Mio sans Android**. Choisis le stockage du conteneur, puis une IPv4 statique ou le DHCP. En statique, pour un CTID de 100 à 254, l’adresse proposée est `192.168.1.<CTID>/24` et la passerelle `192.168.1.1`. Dans le récapitulatif, tu peux aussi modifier les cœurs et le pont réseau.
+L’assistant propose le prochain CTID libre, **64 Gio de disque** et **8 Gio de RAM** (8 192 Mio). Tu peux modifier ces valeurs. Si le nœud dispose de `/dev/kvm`, tu peux installer l’émulateur Android. Choisis le stockage du conteneur, puis une IPv4 statique ou le DHCP. En statique, pour un CTID de 100 à 254, l’adresse proposée est `192.168.1.<CTID>/24` et la passerelle `192.168.1.1`. Dans le récapitulatif, tu peux aussi modifier les cœurs et le pont réseau.
 
 Choisis **Installer**, puis **Créer**. L’assistant télécharge le modèle LXC officiel de NixOS 26.11 pour Proxmox `amd64` (environ 193 Mio) dans `/var/lib/vz/template/cache/`. Il vérifie son SHA-256 avant chaque création. Tu peux aussi indiquer le chemin d’une copie du même modèle dans **Archive**. [Modèle NixOS et empreinte SHA-256](https://hydra.nixos.org/build/355858381)
 
 Au premier démarrage, le LXC doit avoir accès à Internet pour récupérer les paquets. L’assistant active la configuration NixOS `devbox` du tag de sa release. Cette étape crée le compte `codex` et installe Codex CLI, Chrome et la commande `update`. L’assistant exécute ensuite `update` pour ce même tag afin de synchroniser les consignes, les skills et les scripts Bash. [Versions publiées](https://github.com/lpoirothattermann/nixos-chatgpt-remote/releases)
 
-Pour ouvrir un terminal sous le compte `codex`, lance cette commande dans le shell Proxmox. Remplace `102` par le CTID de ton conteneur.
+Dans les commandes Proxmox de ce guide, remplace `CTID` par l’identifiant de ton conteneur, visible avec `pct list`. Pour ouvrir un terminal sous le compte `codex`, lance la commande suivante depuis le shell Proxmox.
 
 ```sh
-pct exec 102 -- /bin/sh -lc 'exec runuser -l codex'
+pct exec CTID -- /bin/sh -lc 'exec runuser -l codex'
 ```
 
 ## Mettre à jour le conteneur
@@ -27,7 +27,7 @@ pct exec 102 -- /bin/sh -lc 'exec runuser -l codex'
 Lance la mise à jour depuis le shell Proxmox pour qu’elle se termine même si la session graphique d’une ancienne version se ferme ou si Codex redémarre.
 
 ```sh
-pct exec 102 -- /bin/sh -lc update
+pct exec CTID -- /bin/sh -lc update
 ```
 
 Depuis un terminal du compte `codex`, tu peux aussi lancer `update` sans mot de passe. La commande compare le conteneur à la dernière version publiée sur GitHub. Si tout correspond, elle affiche « Déjà à jour ». Elle applique indépendamment les changements de `AGENTS.md` et des skills. Les nouveaux chats chargent les consignes mises à jour.
@@ -48,7 +48,7 @@ Depuis la version 0.3.1, l’assistant lance cette procédure dans le shell Prox
 Pour reprendre après une interruption ou renouveler un code d’appairage expiré sur un LXC existant, lance cette commande dans le shell Proxmox avec le CTID du conteneur démarré.
 
 ```sh
-bash -c "$(curl -fsSL https://raw.githubusercontent.com/lpoirothattermann/nixos-chatgpt-remote/main/install.sh)" -- --pair 102
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/lpoirothattermann/nixos-chatgpt-remote/main/install.sh)" -- --pair CTID
 ```
 
 Pour un appairage manuel depuis le terminal du compte `codex`, vérifie d’abord `codex login status`. Si une connexion est nécessaire, lance `codex login --device-auth`, ouvre le lien sur ton téléphone et saisis le code. Redémarre ensuite le service avec `XDG_RUNTIME_DIR=/run/user/1000 systemctl --user restart codex-remote.service`, puis lance `codex remote-control pair` pour obtenir le code d’appairage.
@@ -62,7 +62,7 @@ Pour tester une application qui tourne dans le LXC, demande par exemple à Codex
 Pour rattacher un LXC déjà créé, lance `tailscale up --qr` dans le terminal du compte `codex`.
 
 1. Vérifie que **MagicDNS** est activé dans la page **DNS** de la console Tailscale. Le nom attribué au LXC figure dans **Machines**. [Console DNS](https://login.tailscale.com/admin/dns) · [MagicDNS](https://tailscale.com/docs/features/magicdns)
-2. Connecte le téléphone au même réseau Tailscale. Si le LXC s’appelle `devbox-102` et que ton API écoute sur `127.0.0.1:3000`, ouvre `http://devbox-102:3000`. Pour une application sur le port `5173`, ouvre `http://devbox-102:5173`.
+2. Connecte le téléphone au même réseau Tailscale. Ouvre `http://<nom-MagicDNS>:<port>` en utilisant le nom du LXC affiché dans **Machines** et le port d’écoute de ton application.
 
 En mode `userspace-networking`, Tailscale relaie les connexions entrantes autorisées vers le même port sur `127.0.0.1` dans le LXC. Accorde aux appareils concernés les ports dont ils ont besoin dans les règles d’accès Tailscale. [Réseau en mode userspace](https://tailscale.com/docs/reference/faq/other-vpns#userspace-networking) · [Règles d’accès](https://tailscale.com/docs/features/access-control/grants)
 
@@ -73,7 +73,7 @@ En mode `userspace-networking`, Tailscale relaie les connexions entrantes autori
 Une clé SSH Ed25519 pour les dépôts Git est créée au premier démarrage. L’assistant affiche la clé publique, que tu peux aussi relire avec la commande suivante.
 
 ```sh
-pct exec 102 -- /bin/sh -lc 'cat /home/codex/.ssh/id_ed25519.pub'
+pct exec CTID -- /bin/sh -lc 'cat /home/codex/.ssh/id_ed25519.pub'
 ```
 
 ### Variables d’environnement et scripts Bash
@@ -110,13 +110,19 @@ Pour distribuer un skill avec une release, ajoute `codex/skills/default/<nom>/SK
 
 ### Lancer un émulateur Android
 
-L’option **Émulateur Android** installe Android Emulator et une image AOSP Android 16 (API 36, x86_64) dans le LXC. Le compte `codex` possède son propre appareil virtuel `codex-api36`. L’assistant utilise la transmission de périphérique de Proxmox VE 8.1 ou ultérieur pour lui donner accès à `/dev/kvm`. Le nœud doit disposer de la virtualisation matérielle Intel VT-x ou AMD-V. Les composants du SDK sont téléchargés lors de l’installation après acceptation de la licence. [Périphériques LXC dans Proxmox](https://pve.proxmox.com/pve-docs/pct.1.html) · [Accélération Android](https://developer.android.com/studio/run/emulator-acceleration) · [Licence du SDK](https://developer.android.com/studio/terms)
+L’option **Émulateur Android** fournit à Gradle la plateforme SDK Android 17 (API 37), les Build Tools 36.0.0 et 37.0.0, le NDK 27.1.12297006, CMake 3.22.1 et le JDK 17. Le compte `codex` reçoit automatiquement `JAVA_HOME` et `ANDROID_HOME` à l’ouverture du terminal. L’appareil virtuel `codex-api36` utilise une image AOSP Android 16 (API 36, x86_64). [SDK Android 17](https://developer.android.com/about/versions/17/setup-sdk) · [Compatibilité des versions Android](https://developer.android.com/guide/topics/manifest/uses-sdk-element)
 
-Pour ajouter l’émulateur à un LXC existant, lance cette commande dans le shell Proxmox en remplaçant `102` par son CTID. L’assistant affiche les changements de RAM et de périphérique avant de les appliquer.
+L’assistant utilise la transmission de périphérique de Proxmox VE 8.1 ou ultérieur pour donner à `codex` accès à `/dev/kvm`. Le nœud doit disposer de la virtualisation matérielle Intel VT-x ou AMD-V. Les composants du SDK sont téléchargés après acceptation de la licence. [Périphériques LXC dans Proxmox](https://pve.proxmox.com/pve-docs/pct.1.html) · [Accélération Android](https://developer.android.com/studio/run/emulator-acceleration) · [Licence du SDK](https://developer.android.com/studio/terms)
+
+L’option Android autorise le LXC à utiliser jusqu’à 4 Gio du swap du nœud Proxmox pour les pics de compilation. Avec 8 Gio de RAM ou moins, Gradle utilise un seul worker et compile Kotlin dans le même processus pour laisser de la mémoire à l’émulateur et aux services du projet.
+
+Pour ajouter Android à un LXC existant ou mettre à niveau le SDK installé par la version 0.7.0, lance cette commande dans le shell Proxmox avec le CTID du conteneur concerné. L’assistant propose de porter la RAM à 8 Gio et la limite de swap à 4 Gio si leurs valeurs sont inférieures. Il réutilise les données de l’appareil virtuel existant.
 
 ```sh
-bash -c "$(curl -fsSL https://raw.githubusercontent.com/lpoirothattermann/nixos-chatgpt-remote/main/install.sh)" -- --android 102
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/lpoirothattermann/nixos-chatgpt-remote/main/install.sh)" -- --android CTID
 ```
+
+Si le LXC a été créé avec le disque de 32 Gio, tu peux le porter à 64 Gio depuis Proxmox avec `pct resize CTID rootfs 64G`.
 
 Dans le terminal de `codex`, lance l’émulateur avec le rendu logiciel et l’accélération KVM. Le paquet active le mode sans fenêtre par défaut. L’option explicite `-no-window` permet d’utiliser la même commande sur un LXC où le paquet Android a été installé avec une ancienne version.
 
@@ -134,7 +140,7 @@ Le fichier `flake.lock` fixe la révision de Nixpkgs utilisée par le LXC. Pour 
 nix --extra-experimental-features 'nix-command flakes' build
 ```
 
-Pour une première installation, l’option Android ajoute séparément le paquet `.#android-emulator` du tag de l’assistant. Si le paquet est déjà présent, l’assistant le réutilise et vérifie l’accès à KVM.
+L’option Android installe le paquet `.#android-emulator` du tag de l’assistant dans un profil Nix du compte `codex`, puis vérifie l’accès à KVM. Une fois l’option installée, `update` actualise ce profil en même temps que le conteneur.
 
 ### Publier une version
 
