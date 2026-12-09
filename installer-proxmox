@@ -249,7 +249,7 @@ def pairing(ctid):
     routes = list(addresses)
     mode = choose("Appairer Orca Mobile", routes + ["relay", "passer"], next(iter(addresses), "relay"))
     if mode != "passer":
-        print("Ouvre Pair dans Orca Mobile pour scanner le QR ou coller le lien.", flush=True)
+        print("Dans Orca Mobile, utilise Scan code ou Paste code, puis confirme avec Pair.", flush=True)
         if mode == "relay":
             if as_orca(ctid, "orca-ide", "auth", "status", capture_output=True).returncode:
                 as_orca(ctid, "orca-ide", "auth", "login")

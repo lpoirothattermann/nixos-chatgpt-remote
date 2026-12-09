@@ -8,7 +8,8 @@ let
     platformVersions = [ api ];
     # AGP 9.5 cherche encore 36.0.0 par défaut, même pour les projets API 37.
     buildToolsVersions = [ "36.0.0" buildTools ];
-    cmdLineToolsVersion = "19.0";
+    # avdmanager 22 reconnaît la cible android-37.0 lors de la création de l’AVD.
+    cmdLineToolsVersion = "22.0";
     cmakeVersions = [ "3.22.1" ];
     ndkVersion = "30.0.16248370";
     includeNDK = true;

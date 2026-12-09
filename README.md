@@ -27,7 +27,7 @@ L’assistant exécute les commandes dans le LXC sous **orca**. Pour les lancer 
 
 1. **Codex.** Lance `codex login --device-auth`. Ouvre le lien sur ton téléphone, saisis le code et vérifie avec `codex login status`. Si le code est refusé, active la connexion par code dans les paramètres de sécurité ChatGPT ou auprès de l’administrateur du workspace. Le compte *System default* d’Orca utilise ce login. [Authentification Codex](https://developers.openai.com/codex/auth)
 2. **Tailscale, si choisi.** L’assistant propose le lien et le QR natifs. Pour reprendre manuellement, lance `tailscale up --qr` en root **dans le LXC**. `tailscale ip -4` donne l’adresse à annoncer aux clients du même tailnet.
-3. **Mobile en direct.** Lance `orca-ide pair --mobile --address ADRESSE` avec l’IPv4 privée du LXC ou son IPv4 Tailscale. Dans Orca Mobile, choisis **Pair** puis scanne le QR ou colle le lien.
+3. **Mobile en direct.** Lance `orca-ide pair --mobile --address ADRESSE` avec l’IPv4 privée du LXC ou son IPv4 Tailscale. Dans Orca Mobile, choisis **Scan code** pour le QR ou **Paste code** pour le lien. Vérifie l’adresse du serveur, puis confirme avec **Pair**.
 4. **Mobile via Orca Relay.** Lance `orca-ide auth login`, approuve le code dans le navigateur du téléphone, puis lance `orca-ide pair --mobile --relay`. Cette route fonctionne sans VPN. L’autorisation du compte Orca est distincte de celle de ChatGPT.
 5. **Desktop.** Lance `orca-ide pair --address ADRESSE`. Dans **Settings → Remote Orca Servers → Add server → Paste access link**, colle le lien et enregistre le serveur. Sélectionne-le ensuite comme hôte du projet. Sur la version livrée, Desktop utilise le LAN ou le tailnet. [Serveurs distants](https://orca.dev/docs/remote-servers) · [Orca Mobile](https://orca.dev/docs/mobile)
 
@@ -79,7 +79,7 @@ adb -e logcat
 adb -e emu kill
 ```
 
-Sur les petits conteneurs Android, la devbox propose des limites Gradle dans `~/.gradle/gradle.properties` si ce fichier est absent. Le SDK seul permet de construire les APK sur les nœuds sans KVM. [ADB](https://developer.android.com/tools/adb) · [Accélération de l’émulateur](https://developer.android.com/studio/run/emulator-acceleration)
+Sur les petits conteneurs Android, la devbox propose des limites Gradle dans `~/.gradle/gradle.properties` si ce fichier est absent. Le SDK seul permet de construire les APK sur les nœuds sans KVM. Après un changement de profil Android, redémarre le LXC entre deux tâches pour transmettre le nouveau `ANDROID_HOME` aux terminaux persistants. [ADB](https://developer.android.com/tools/adb) · [Accélération de l’émulateur](https://developer.android.com/studio/run/emulator-acceleration)
 
 ## Configuration et secrets
 
