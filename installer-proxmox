@@ -11,12 +11,14 @@ import subprocess
 import sys
 import tempfile
 import time
+from contextlib import contextmanager
 from ipaddress import IPv4Address, IPv4Interface
 from pathlib import Path
+from urllib.parse import urlencode
 
 
 READ_IPV4 = "ip -4 -o addr show dev eth0 scope global"
-RELEASE_VERSION = "v0.10.0"
+RELEASE_VERSION = "v0.11.0"
 RELEASE_FLAKE = f"github:lpoirothattermann/nixos-chatgpt-remote/{RELEASE_VERSION}"
 HYDRA_BUILD = 355858381
 TEMPLATE_URL = f"https://hydra.nixos.org/build/{HYDRA_BUILD}/download/1"
@@ -29,6 +31,50 @@ DEFAULT_MEMORY = 8192
 ANDROID_SWAP = 4096
 KVM = Path("/dev/kvm")
 KVM_DEVICE = "path=/dev/kvm,uid=1000,mode=0600"
+ANSI_COLOR = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def supports_color(stream):
+    return stream.isatty() and os.environ.get("TERM") != "dumb" and not os.environ.get("NO_COLOR")
+
+
+def colored(text, code, stream):
+    if supports_color(stream):
+        return f"\033[{code}m{text}\033[0m"
+    return text
+
+
+def action(message):
+    print(colored(f"  → {message}", 33, sys.stdout), flush=True)
+
+
+class Steps:
+    def __init__(self, total):
+        self.total = total
+        self.current = 0
+
+    @contextmanager
+    def step(self, title, success, *, live=False):
+        self.current += 1
+        heading = f"[{self.current}/{self.total}] {title}"
+        print(heading, end="\n" if live else "… ", flush=True)
+        try:
+            yield
+        except (Exception, SystemExit):
+            message = f"✗ {title} en échec" if live else "✗ Échec"
+            print(colored(message, 31, sys.stderr), file=sys.stderr, flush=True)
+            raise
+        print("  " if live else "", colored(f"✓ {success}", 32, sys.stdout), sep="", flush=True)
+
+
+def run_quietly(command, recovery=""):
+    # Une construction Nix peut produire une longue sortie. La relire seulement en cas d’échec.
+    with tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace") as log:
+        result = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+        if result.returncode:
+            log.seek(0)
+            details = log.read().strip() or f"Échec de « {shlex.join(command[:2])} » (code {result.returncode})."
+            raise RuntimeError(f"{details}\n{recovery}".rstrip())
 
 
 def dialog(*args):
@@ -73,17 +119,16 @@ def ensure_archive(archive):
             fcntl.flock(lock, fcntl.LOCK_EX)
             if archive.is_file() and matches_template(archive):
                 return
-            print(f"Téléchargement du modèle LXC officiel de NixOS (build {HYDRA_BUILD})…", flush=True)
             with tempfile.TemporaryDirectory(dir=archive.parent, prefix=".nixos-") as work:
                 download = Path(work) / archive.name
-                subprocess.run(["curl", "--fail", "--location", "--proto", "=https", "--proto-redir", "=https",
-                                "--retry", "3", "--connect-timeout", "20", "--speed-limit", "1024", "--speed-time", "60",
-                                "--progress-bar", "--output", download, TEMPLATE_URL], check=True)
+                run_quietly(["curl", "--fail", "--silent", "--show-error", "--location",
+                             "--proto", "=https", "--proto-redir", "=https", "--retry", "3",
+                             "--connect-timeout", "20", "--speed-limit", "1024", "--speed-time", "60",
+                             "--output", download, TEMPLATE_URL])
                 if not matches_template(download):
                     raise ValueError(f"Empreinte SHA-256 incorrecte pour le modèle NixOS {HYDRA_BUILD}.")
                 download.replace(archive)
-            print(f"Modèle vérifié et mis en cache dans {archive}.", flush=True)
-    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+    except (OSError, ValueError, RuntimeError) as error:
         raise SystemExit(f"Impossible d’utiliser le modèle LXC officiel. {error}") from error
 
 
@@ -253,17 +298,23 @@ def configure():
         edit(field)
 
 
-def show_git_public_key(ctid):
+def show_access(ctid, ip):
+    print("\nAccès au conteneur")
+    if ip:
+        print(f"  IPv4       {ip}")
+    else:
+        print(f"  Lire l’IPv4 DHCP   pct exec {ctid} -- /bin/sh -lc '{READ_IPV4}'")
+    print(f"  Terminal   pct exec {ctid} -- /bin/sh -lc 'exec runuser -l codex'")
     result = subprocess.run(
         ["pct", "exec", ctid, "--", "/bin/sh", "-lc", f"systemctl start codex-ssh-key.service && cat {GIT_PUBLIC_KEY}"],
         capture_output=True, text=True, errors="replace",
     )
     key = result.stdout.rstrip("\n")
     if result.returncode == 0 and key.isprintable() and re.fullmatch(r"ssh-ed25519 [A-Za-z0-9+/]{68}(?: .*)?", key):
-        print(f"\nClé SSH publique de codex pour les dépôts Git\n{key}")
+        print(f"  Clé SSH publique pour Git\n  {key}")
     else:
-        print(f"Pour relire la clé publique de codex depuis Proxmox\n"
-              f"  pct exec {ctid} -- /bin/sh -lc 'cat {GIT_PUBLIC_KEY}'", file=sys.stderr)
+        print(f"  Lire la clé SSH publique   pct exec {ctid} -- /bin/sh -lc 'cat {GIT_PUBLIC_KEY}'")
+    print(flush=True)
 
 
 def dhcp_address(ctid):
@@ -287,70 +338,139 @@ def as_codex(ctid, command, **kwargs):
     return subprocess.run(codex_command(ctid, command), **kwargs)
 
 
-def login_with_qr(ctid):
-    command = codex_command(ctid, "codex login --device-auth")
-    if not shutil.which("qrencode"):
-        print("Installation de qrencode sur le nœud Proxmox…", flush=True)
-        if subprocess.run(["apt-get", "install", "-y", "--no-install-recommends", "qrencode"]).returncode:
-            print("QR code indisponible. Ouvre le lien de connexion affiché par Codex.", flush=True)
-            return subprocess.run(command).returncode
+def ensure_qrencode():
+    if shutil.which("qrencode"):
+        return True
+    print("Préparation des QR codes sur le nœud Proxmox…", flush=True)
+    try:
+        run_quietly(["apt-get", "install", "-y", "--no-install-recommends", "qrencode"])
+    except (OSError, RuntimeError) as error:
+        print(f"QR codes indisponibles. Les liens seront affichés.\n{error}", file=sys.stderr)
+        return False
+    return True
 
-    with subprocess.Popen(command, stdout=subprocess.PIPE, text=True) as login:
-        qr_shown = False
+
+def terminal_qr(url):
+    output_format = "ANSIUTF8" if supports_color(sys.stdout) else "UTF8"
+    try:
+        result = subprocess.run(["qrencode", "-t", output_format, "-o", "-"],
+                                input=url, encoding="utf-8", stdout=subprocess.PIPE)
+    except OSError as error:
+        print(f"QR code indisponible. {error}", file=sys.stderr)
+        return None
+    if result.returncode or not result.stdout:
+        return None
+    first_row = ANSI_COLOR.sub("", result.stdout.partition("\n")[0])
+    if len(first_row) > shutil.get_terminal_size().columns:
+        print("  Le terminal est trop étroit pour afficher ce QR code.", file=sys.stderr)
+        return None
+    return result.stdout
+
+
+def login_with_qr(ctid, qr_available):
+    command = codex_command(ctid, "codex login --device-auth")
+    if not qr_available:
+        return subprocess.run(command).returncode
+    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          text=True, errors="replace") as login:
+        found_url = False
         for line in login.stdout:
             print(line, end="", flush=True)
             # Codex affiche le lien de connexion seul sur une ligne, avec des couleurs ANSI.
-            url = re.sub(r"\x1b\[[0-9;]*m", "", line).strip()
-            if not qr_shown and re.fullmatch(r"https://[^\s\x00-\x1f]+/codex/device(?:[?#][^\s\x00-\x1f]*)?", url):
-                result = subprocess.run(["qrencode", "-t", "ANSIUTF8", "-o", "-", "--", url])
-                qr_shown = result.returncode == 0
-                if not qr_shown:
-                    print("QR code indisponible. Ouvre le lien de connexion ci-dessus.", flush=True)
+            url = ANSI_COLOR.sub("", line).strip()
+            if not found_url and re.fullmatch(r"https://[^\s\x00-\x1f]+/codex/device(?:[?#][^\s\x00-\x1f]*)?", url):
+                found_url = True
+                qr = terminal_qr(url)
+                if qr:
+                    print(qr, end="", flush=True)
+                else:
+                    action("Ouvre le lien de connexion ci-dessus.")
         return login.wait()
 
 
 def request_pairing_code(ctid):
-    result = as_codex(ctid, "codex remote-control pair", stderr=subprocess.PIPE, text=True)
-    if result.returncode == 0:
-        print("Sur ton téléphone, ouvre Codex (ou Remote) dans ChatGPT, ajoute un hôte "
-              "et saisis le code d’appairage ci-dessus.", flush=True)
-        return True
-    # Le socket local puis l’enregistrement auprès de ChatGPT deviennent prêts successivement.
-    if ("failed to connect to " in result.stderr or
-            "pairing is unavailable until enrollment completes" in result.stderr):
-        return False
-    raise SystemExit(result.stderr.strip() or "Impossible de générer le code d’appairage.")
+    result = as_codex(ctid, "codex remote-control pair --json", capture_output=True, text=True, errors="replace")
+    if result.returncode:
+        # Le socket local puis l’enregistrement auprès de ChatGPT deviennent prêts successivement.
+        if ("failed to connect to " in result.stderr or
+                "pairing is unavailable until enrollment completes" in result.stderr):
+            return None
+        raise SystemExit(result.stderr.strip() or "Impossible de générer le code d’appairage.")
+    try:
+        pairing = json.loads(result.stdout)
+        code = pairing["pairingCode"]
+        if not isinstance(code, str) or not code.strip():
+            raise ValueError
+    except (ValueError, TypeError, KeyError):
+        raise SystemExit("Codex a renvoyé une réponse d’appairage sans code valide.") from None
+    query = urlencode({"pairing_code": code})
+    return f"https://chatgpt.com/codex/pair?{query}", pairing.get("manualPairingCode")
 
 
-def pair_phone(ctid):
-    print(f"\nAppairage ChatGPT du LXC {ctid}. Pour reprendre ou obtenir un nouveau code, lance\n"
-          f"  python3 /root/installer-proxmox --pair {ctid}", flush=True)
-    status = as_codex(ctid, "codex login status", stdout=subprocess.PIPE,
-                      stderr=subprocess.STDOUT, text=True)
-    if status.returncode == 0 and "Logged in using ChatGPT" in status.stdout.splitlines():
+def prepare_pairing(ctid, already_connected):
+    if already_connected:
         # Un hôte déjà connecté peut ajouter un téléphone sans interrompre ses tâches.
-        if request_pairing_code(ctid):
-            return
-    else:
-        print("Connexion à ChatGPT. Scanne le QR code avec ton téléphone, puis saisis le code de connexion. "
-              "Si nécessaire, active la connexion par code dans les paramètres de sécurité de ton compte.",
-              flush=True)
-        if login_with_qr(ctid):
-            raise SystemExit("Connexion ChatGPT interrompue. Le LXC reste installé.")
-
-    print("Démarrage du service Codex Remote et préparation du code d’appairage…", flush=True)
-    as_codex(ctid, "export XDG_RUNTIME_DIR=/run/user/1000\n"
-             "systemctl --user restart codex-remote.service", check=True)
+        pairing = request_pairing_code(ctid)
+        if pairing:
+            return pairing
+    run_quietly(codex_command(ctid, "export XDG_RUNTIME_DIR=/run/user/1000\n"
+                                    "systemctl --user restart codex-remote.service"))
     deadline = time.monotonic() + 30
-    while not request_pairing_code(ctid):
+    while True:
+        pairing = request_pairing_code(ctid)
+        if pairing:
+            return pairing
         if time.monotonic() >= deadline:
             raise SystemExit("Le service Codex Remote n’est pas encore prêt. "
-                             "Vérifie son journal avec journalctl --user -u codex-remote.service "
-                             "dans le terminal de codex, puis reprends l’appairage.")
+                             "Consulte journalctl --user -u codex-remote.service dans le terminal de codex.")
         time.sleep(2)
 
 
-def start_and_install_release(ctid):
+def pair_phone(ctid, steps):
+    renew = f"python3 /root/installer-proxmox --pair {ctid}"
+    qr_available = ensure_qrencode()
+    try:
+        status = as_codex(ctid, "codex login status", stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT, text=True, errors="replace")
+        connected = status.returncode == 0 and "Logged in using ChatGPT" in status.stdout.splitlines()
+        success = "Déjà connecté" if connected else "Compte ChatGPT connecté"
+        with steps.step("Connexion au compte ChatGPT", success, live=not connected):
+            if not connected:
+                action("Ouvre le lien de connexion ou scanne son QR code, puis saisis le code de connexion.")
+                print("    Si nécessaire, active la connexion par code dans les paramètres de sécurité de ChatGPT.",
+                      flush=True)
+                if login_with_qr(ctid, qr_available):
+                    raise SystemExit("Connexion ChatGPT interrompue. Le LXC reste installé.")
+        with steps.step("Appairage Codex Remote", "Code prêt"):
+            url, manual_code = prepare_pairing(ctid, connected)
+    except (OSError, RuntimeError, SystemExit) as error:
+        raise SystemExit(f"{error}\n  Reprendre   {renew}") from error
+    except KeyboardInterrupt:
+        print(f"\n  Reprendre   {renew}", file=sys.stderr)
+        raise
+
+    qr = terminal_qr(url) if qr_available else None
+    if qr:
+        action(f"Scanne le QR d’appairage et confirme l’ajout du LXC {ctid} dans ChatGPT.")
+        print(qr, end="", flush=True)
+    else:
+        action(f"Ouvre ce lien sur ton téléphone et confirme l’ajout du LXC {ctid} dans ChatGPT.")
+        print(f"  {url}")
+    if isinstance(manual_code, str) and manual_code.strip() and manual_code.isprintable():
+        print(f"  Code manuel  {manual_code}")
+    print(f"  Renouveler   {renew}", flush=True)
+
+
+def install_container(settings, steps):
+    ctid = settings["CTID"]
+    network = f"name=eth0,bridge={settings['Pont']}"
+    address = None
+    if settings["Mode IPv4"] == "Statique":
+        address = IPv4Interface(settings["IPv4/CIDR"])
+        network += f",ip={address},gw={settings['Passerelle']}"
+    else:
+        network += ",ip=dhcp"
+    archive = Path(settings["Archive"])
     bootstrap = (
         "set -e\n"
         "systemctl start network-online.target nix-daemon.socket\n"
@@ -360,18 +480,32 @@ def start_and_install_release(ctid):
     )
     command = ["pct", "exec", ctid, "--", "/bin/sh", "-lc", bootstrap, "sh", f"{RELEASE_FLAKE}#devbox", RELEASE_VERSION]
     resume = f"Pour appliquer {RELEASE_VERSION} au LXC {ctid} démarré, lance\n{shlex.join(command)}"
-    if subprocess.run(["pct", "start", ctid]).returncode:
-        raise SystemExit(f"LXC {ctid} créé. Après correction, lance « pct start {ctid} ».\n{resume}")
-    print(f"Application de {RELEASE_VERSION} dans le LXC {ctid}…", flush=True)
-    # pct start rend la main avant que NixOS ait créé /bin/sh et démarré systemd.
-    deadline = time.monotonic() + 120
-    ready = ["pct", "exec", ctid, "--", "/bin/sh", "-lc", "test -S /run/systemd/private"]
-    while subprocess.run(ready, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
-        if time.monotonic() >= deadline:
-            raise SystemExit(f"Le LXC {ctid} ne répond pas après deux minutes. Vérifie sa console Proxmox.\n{resume}")
-        time.sleep(1)
-    if subprocess.run(command).returncode:
-        raise SystemExit(f"Installation interrompue.\n{resume}")
+    with steps.step(f"Création et démarrage du LXC {ctid}", "LXC démarré"):
+        ensure_archive(archive)
+        run_quietly([
+            "pct", "create", ctid, str(archive.resolve()),
+            "--hostname", f"devbox-{ctid}", "--ostype", "nixos", "--arch", "amd64",
+            "--unprivileged", "1", "--features", "nesting=1,keyctl=1", "--onboot", "1",
+            "--cores", settings["Cœurs"], "--memory", settings["RAM (Mio)"],
+            "--rootfs", f"{settings['Stockage']}:{settings['Disque (Gio)']}",
+            "--net0", network,
+            *(["--dev0", KVM_DEVICE, "--swap", str(ANDROID_SWAP)] if settings[ANDROID] == "Oui" else []),
+        ])
+        run_quietly(["pct", "start", ctid], f"LXC {ctid} créé. Après correction, lance « pct start {ctid} ».\n{resume}")
+    with steps.step(f"Application de NixOS {RELEASE_VERSION}", "Configuration appliquée"):
+        # pct start rend la main avant que NixOS ait créé /bin/sh et démarré systemd.
+        deadline = time.monotonic() + 120
+        ready = ["pct", "exec", ctid, "--", "/bin/sh", "-lc", "test -S /run/systemd/private"]
+        while True:
+            probe = subprocess.run(ready, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+            if probe.returncode == 0:
+                break
+            if time.monotonic() >= deadline:
+                message = f"Le LXC {ctid} ne répond pas après deux minutes. Vérifie sa console Proxmox."
+                raise SystemExit("\n".join(filter(None, (message, probe.stdout.strip(), resume))))
+            time.sleep(1)
+        run_quietly(command, resume)
+    return str(address.ip) if address else dhcp_address(ctid)
 
 
 def existing_config(ctid):
@@ -386,24 +520,24 @@ def kvm_accessible(ctid):
     return as_codex(ctid, "test -c /dev/kvm && : <> /dev/kvm", capture_output=True).returncode == 0
 
 
-def install_android(ctid):
-    if not kvm_accessible(ctid):
-        raise SystemExit(f"Le compte codex du LXC {ctid} ne peut pas ouvrir /dev/kvm en lecture-écriture.")
-    print("Préparation du SDK Android et de l’AVD dans le LXC…", flush=True)
-    subprocess.run(["pct", "exec", ctid, "--", "/bin/sh", "-lc", "systemctl start nix-daemon.socket"], check=True)
-    if as_codex(ctid, "command -v install-codex-android >/dev/null").returncode:
-        subprocess.run(["pct", "exec", ctid, "--", "/bin/sh", "-lc",
-                        f"update --release {RELEASE_VERSION}"], check=True)
-    # Les anciens install-codex-android construisent le SDK et laissent l’assistant préparer l’AVD.
-    install = ("set -e\n"
-               f"install-codex-android '{RELEASE_FLAKE}'\n"
-               'profile="$HOME/.local/state/nix/profiles/codex-android"\n'
-               '"$profile/bin/prepare-android-avd"\n"$profile/bin/emulator" -accel-check')
-    if as_codex(ctid, install).returncode:
-        raise SystemExit(f"Installation Android incomplète. Après correction, relance l’assistant avec --android {ctid}.")
-    print("AVD prêt. Pour le démarrer sans fenêtre sous le compte codex, lance\n"
-          "  emulator @codex-medium-phone-api36 -no-window -accel on -gpu software -no-audio\n"
-          "Dans un deuxième terminal du compte codex, lance wait-android-ready avant d’ouvrir l’application.")
+def install_android(ctid, steps):
+    with steps.step("Préparation de l’émulateur Android", "Émulateur prêt"):
+        if not kvm_accessible(ctid):
+            raise SystemExit(f"Le compte codex du LXC {ctid} ne peut pas ouvrir /dev/kvm en lecture-écriture.")
+        resume = f"Après correction, relance l’assistant avec --android {ctid}."
+        run_quietly(["pct", "exec", ctid, "--", "/bin/sh", "-lc", "systemctl start nix-daemon.socket"], resume)
+        if as_codex(ctid, "command -v install-codex-android >/dev/null", capture_output=True).returncode:
+            run_quietly(["pct", "exec", ctid, "--", "/bin/sh", "-lc", f"update --release {RELEASE_VERSION}"], resume)
+        # Les anciens install-codex-android construisent le SDK et laissent l’assistant préparer l’AVD.
+        install = ("set -e\n"
+                   f"install-codex-android '{RELEASE_FLAKE}'\n"
+                   'profile="$HOME/.local/state/nix/profiles/codex-android"\n'
+                   '"$profile/bin/prepare-android-avd"\n"$profile/bin/emulator" -accel-check')
+        run_quietly(codex_command(ctid, install), resume)
+    print("  Depuis le terminal codex\n"
+          "    emulator @codex-medium-phone-api36 -no-window -accel on -gpu software -no-audio\n"
+          "  Dans un deuxième terminal codex\n"
+          "    wait-android-ready\n", flush=True)
 
 
 def android_existing(ctid):
@@ -445,7 +579,7 @@ def android_existing(ctid):
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline and not kvm_accessible(ctid):
             time.sleep(1)
-    install_android(ctid)
+    install_android(ctid, Steps(1))
     print("Ouvre un nouveau terminal codex pour utiliser le SDK. Pour le charger aussi dans Codex Remote, "
           "lance entre deux tâches\n  XDG_RUNTIME_DIR=/run/user/1000 systemctl --user restart codex-remote.service")
 
@@ -464,12 +598,12 @@ def main():
         existing_config(ctid)
         if as_codex(ctid, "test -f /etc/systemd/user/codex-remote.service").returncode:
             raise SystemExit(f"Mets d’abord le LXC à jour depuis Proxmox avec pct exec {ctid} -- /bin/sh -lc update.")
-        pair_phone(ctid)
+        pair_phone(ctid, Steps(2))
         return
     if not shutil.which("whiptail"):
         print("Installation de whiptail pour afficher le menu…", flush=True)
-        if subprocess.run(["apt-get", "install", "-y", "--no-install-recommends", "whiptail"]).returncode:
-            raise SystemExit("Impossible d’installer whiptail. Vérifie les dépôts APT du nœud et relance l’assistant.")
+        run_quietly(["apt-get", "install", "-y", "--no-install-recommends", "whiptail"],
+                    "Impossible d’installer whiptail. Vérifie les dépôts APT du nœud et relance l’assistant.")
     if args:
         android_existing(args[1])
         return
@@ -477,45 +611,21 @@ def main():
     if settings is None:
         return
     ctid = settings["CTID"]
-    network = f"name=eth0,bridge={settings['Pont']}"
-    address = None
-    if settings["Mode IPv4"] == "Statique":
-        address = IPv4Interface(settings["IPv4/CIDR"])
-        network += f",ip={address},gw={settings['Passerelle']}"
-    else:
-        network += ",ip=dhcp"
-    archive = Path(settings["Archive"])
-    ensure_archive(archive)
-    print(f"Création du LXC {ctid} à partir de l’archive NixOS…", flush=True)
-    subprocess.run([
-        "pct", "create", ctid, str(archive.resolve()),
-        "--hostname", f"devbox-{ctid}", "--ostype", "nixos", "--arch", "amd64",
-        "--unprivileged", "1", "--features", "nesting=1,keyctl=1", "--onboot", "1",
-        "--cores", settings["Cœurs"], "--memory", settings["RAM (Mio)"],
-        "--rootfs", f"{settings['Stockage']}:{settings['Disque (Gio)']}",
-        "--net0", network,
-        *(["--dev0", KVM_DEVICE, "--swap", str(ANDROID_SWAP)] if settings[ANDROID] == "Oui" else []),
-    ], check=True)
-    start_and_install_release(ctid)
-    ip = str(address.ip) if address else dhcp_address(ctid)
-    if ip:
-        print(f"IPv4 du LXC     {ip}")
-    else:
-        print(f"Pour connaître l’IPv4 attribuée par DHCP, lance dans le shell Proxmox\n"
-              f"  pct exec {ctid} -- /bin/sh -lc '{READ_IPV4}'")
-    print("Pour ouvrir un terminal sous le compte codex depuis Proxmox, lance\n"
-          f"  pct exec {ctid} -- /bin/sh -lc 'exec runuser -l codex'")
-    show_git_public_key(ctid)
+    android = settings[ANDROID] == "Oui"
+    steps = Steps(6 if android else 5)
+    ip = install_container(settings, steps)
+    show_access(ctid, ip)
+    if android:
+        install_android(ctid, steps)
 
-    if settings[ANDROID] == "Oui":
-        install_android(ctid)
-
-    print("\nPour connecter ce LXC à Tailscale, scanne le QR code avec ton téléphone ou ouvre le lien affiché.",
-          flush=True)
-    if as_codex(ctid, "tailscale up --qr --timeout=2m").returncode:
-        print(f"Le LXC {ctid} est installé. Pour reprendre la connexion Tailscale depuis le shell Proxmox, lance\n"
-              f"  pct exec {ctid} -- /bin/sh -lc 'runuser -l codex -c \"tailscale up --qr\"'", file=sys.stderr)
-    pair_phone(ctid)
+    try:
+        with steps.step("Connexion à Tailscale", "Tailscale connecté", live=True):
+            action("Scanne le QR code Tailscale ou ouvre le lien pour connecter le LXC.")
+            as_codex(ctid, "tailscale up --qr --timeout=2m", check=True)
+    except subprocess.CalledProcessError:
+        print(f"  Reprendre Tailscale   pct exec {ctid} -- /bin/sh -lc 'runuser -l codex -c \"tailscale up --qr\"'",
+              file=sys.stderr, flush=True)
+    pair_phone(ctid, steps)
 
 
 if __name__ == "__main__":
@@ -523,5 +633,7 @@ if __name__ == "__main__":
         main()
     except subprocess.CalledProcessError as error:
         sys.exit(f"Échec de la commande Proxmox « {error.cmd[0]} {error.cmd[1]} » (code {error.returncode}).")
+    except (OSError, RuntimeError) as error:
+        sys.exit(str(error))
     except KeyboardInterrupt:
         sys.exit(130)

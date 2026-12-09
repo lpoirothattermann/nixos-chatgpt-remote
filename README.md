@@ -14,6 +14,8 @@ L’assistant propose le prochain CTID libre, **64 Gio de disque** et **8 Gio de
 
 Choisis **Installer**, puis **Créer**. L’assistant télécharge le modèle LXC officiel de NixOS 26.11 pour Proxmox `amd64` (environ 193 Mio) dans `/var/lib/vz/template/cache/`. Il vérifie son SHA-256 avant chaque création. Tu peux aussi indiquer le chemin d’une copie du même modèle dans **Archive**. [Modèle NixOS et empreinte SHA-256](https://hydra.nixos.org/build/355858381)
 
+Le terminal affiche cinq étapes, ou six avec l’émulateur Android. Une coche verte signale une réussite et une flèche jaune indique une action sur le téléphone. Si une commande échoue, son diagnostic apparaît sous l’étape marquée en rouge. La rubrique **Accès au conteneur** regroupe l’IPv4, la commande de terminal et la clé SSH publique pour Git.
+
 Au premier démarrage, le LXC doit avoir accès à Internet pour récupérer les paquets. L’assistant active la configuration NixOS `devbox` du tag de sa release. Cette étape crée le compte `codex` et installe Codex CLI, Chrome et la commande `update`. L’assistant exécute ensuite `update` pour ce même tag afin de synchroniser les consignes, les skills et les scripts Bash. [Versions publiées](https://github.com/lpoirothattermann/nixos-chatgpt-remote/releases)
 
 Dans les commandes Proxmox de ce guide, remplace `CTID` par l’identifiant de ton conteneur, visible avec `pct list`. Pour ouvrir un terminal sous le compte `codex`, lance la commande suivante depuis le shell Proxmox.
@@ -45,7 +47,7 @@ Depuis la version 0.3.1, l’assistant lance cette procédure dans le shell Prox
 Pour connecter Codex CLI avant l’appairage, ouvre **Paramètres → Sécurité** dans ChatGPT et active **Enable device code sign-in for Codex, Excel, PowerPoint, and Word**. Dans un espace de travail géré, l’administrateur doit autoriser la connexion par code. [Authentification Codex](https://learn.chatgpt.com/docs/auth#login-on-headless-devices)
 
 1. **Connecte ton compte ChatGPT.** Si une connexion est nécessaire, scanne le QR code **ChatGPT** affiché dans le shell Proxmox, puis saisis sur ton téléphone le code de connexion indiqué par Codex. Depuis la version 0.3.2, l’assistant génère ce QR code sur le nœud Proxmox à partir du lien fourni par Codex. Le lien reste aussi affiché en clair.
-2. **Ajoute le LXC dans ChatGPT.** L’assistant affiche ensuite un code d’appairage temporaire. Dans l’application ChatGPT du même compte et du même espace de travail, ouvre **Codex** (ou **Remote**), ajoute un hôte et saisis ce deuxième code. Choisis ensuite le LXC et le dossier de ton projet. [Appairage Codex Remote](https://learn.chatgpt.com/docs/developer-commands#codex-remote-control)
+2. **Ajoute le LXC dans ChatGPT.** Scanne le QR d’appairage avec ton téléphone. Dans ChatGPT, utilise le même compte et le même espace de travail que dans le LXC, puis confirme l’ajout de l’hôte. Si le QR ne peut pas s’afficher, ouvre le lien indiqué. Tu peux aussi saisir le code manuel dans **Codex** (ou **Remote**) lorsque l’assistant en affiche un. Choisis ensuite le LXC et le dossier de ton projet. [Appairage Codex Remote](https://learn.chatgpt.com/docs/developer-commands#codex-remote-control)
 
 Pour reprendre après une interruption ou renouveler un code d’appairage expiré sur un LXC existant, lance cette commande dans le shell Proxmox avec le CTID du conteneur démarré.
 
