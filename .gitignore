@@ -1,4 +1,4 @@
 /result
 /result-*
-/.bashrc.d/user/
-/codex/skills/user/
+/.codex-attachments/
+__pycache__/

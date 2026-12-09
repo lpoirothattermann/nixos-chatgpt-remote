@@ -1,33 +1,25 @@
 {
-  description = "Serveur Codex Remote dans un LXC NixOS sur Proxmox";
-
+  description = "Devbox Orca headless pour Proxmox VE";
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
 
-  outputs = { nixpkgs, ... }:
+  outputs = { self, nixpkgs, ... }:
     let
       system = "x86_64-linux";
-      pkgs = nixpkgs.legacyPackages.${system};
-      skills = pkgs.runCommand "codex-remote-skills.tar.gz" { } ''
-        set -o pipefail
-        ${pkgs.bash}/bin/bash ${./update}/sync-skills.sh pack ${./codex/skills/default} | gzip -n > "$out"
-      '';
-      devbox = nixpkgs.lib.nixosSystem {
+      mkHost = android: nixpkgs.lib.nixosSystem {
         inherit system;
-        modules = [ ./configuration.nix ];
+        modules = [ self.nixosModules.default { devbox.android = android; } ];
       };
     in {
-      nixosConfigurations.devbox = devbox;
+      nixosModules.default = ./modules/devbox.nix;
+      nixosConfigurations = {
+        devbox = mkHost "off";
+        sdk = mkHost "sdk";
+        emulator = mkHost "emulator";
+      };
       packages.${system} = {
-        inherit skills;
-        default = devbox.config.system.build.toplevel;
-        android-emulator = import ./android-emulator.nix {
-          pkgs = import nixpkgs {
-            inherit system;
-            config.android_sdk.accept_license = true;
-            config.allowUnfreePredicate = pkg:
-              (pkg.meta.homepage or "") == "https://developer.android.com/tools";
-          };
-        };
+        inherit (nixpkgs.legacyPackages.${system}.callPackage ./packages { })
+          orca-server codex chrome-devtools;
+        default = self.nixosConfigurations.devbox.config.system.build.toplevel;
       };
     };
 }
