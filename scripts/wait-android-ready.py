@@ -11,21 +11,27 @@ def wait_ready():
     device = ["adb", "-s", serial] if serial else ["adb", "-e"]
     deadline = time.monotonic() + 300
 
-    def adb(*args):
+    def adb(*args, check=True):
         remaining = max(0, deadline - time.monotonic())
-        return subprocess.check_output([*device, *args], timeout=remaining, text=True).strip()
+        return subprocess.run([*device, *args], check=check, timeout=remaining,
+                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True).stdout.strip()
 
     def focus():
         return adb("shell", "dumpsys window displays | grep mCurrentFocus= | head -n 1")
 
     barrier = "am wait-for-broadcast-barrier --flush-application-threads"
-    adb("wait-for-device")
-    adb("shell", f"""
-        until [ "$(getprop sys.boot_completed)" = 1 ] &&
-              [ "$(am get-started-user-state 0 2>/dev/null)" = RUNNING_UNLOCKED ] &&
-              pm path android 2>/dev/null | grep -q '^package:'; do sleep 1; done
-        {barrier} && wm dismiss-keyguard
-    """)
+    # La connexion adb peut redémarrer pendant l’initialisation de l’image Google Play.
+    while True:
+        adb("wait-for-device")
+        package = adb("shell", """
+            [ "$(getprop sys.boot_completed)" = 1 ] &&
+            [ "$(am get-started-user-state 0 2>/dev/null)" = RUNNING_UNLOCKED ] &&
+            pm path android
+        """, check=False)
+        if package.startswith("package:"):
+            break
+        time.sleep(1)
+    adb("shell", f"{barrier} && wm dismiss-keyguard")
     handled = set()
     while True:
         window = focus()

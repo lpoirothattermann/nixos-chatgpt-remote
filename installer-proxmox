@@ -16,7 +16,7 @@ from pathlib import Path
 
 
 READ_IPV4 = "ip -4 -o addr show dev eth0 scope global"
-RELEASE_VERSION = "v0.9.0"
+RELEASE_VERSION = "v0.10.0"
 RELEASE_FLAKE = f"github:lpoirothattermann/nixos-chatgpt-remote/{RELEASE_VERSION}"
 HYDRA_BUILD = 355858381
 TEMPLATE_URL = f"https://hydra.nixos.org/build/{HYDRA_BUILD}/download/1"
@@ -177,7 +177,7 @@ def configure():
         "Archive": str(CACHED_IMAGE),
     }
     choices = {
-        ANDROID: {"Oui": "Installer Android 16 AOSP x86_64 sans fenêtre avec KVM", "Non": "Installer sans Android"},
+        ANDROID: {"Oui": "Installer un Medium Phone Android 16 avec Google Play et KVM, sans fenêtre", "Non": "Installer sans Android"},
         "Stockage": stores,
         "Pont": bridges,
         "Mode IPv4": {"Statique": "Saisir l’adresse et la passerelle", "DHCP": "Configuration automatique"},
@@ -394,6 +394,7 @@ def install_android(ctid):
     if as_codex(ctid, "command -v install-codex-android >/dev/null").returncode:
         subprocess.run(["pct", "exec", ctid, "--", "/bin/sh", "-lc",
                         f"update --release {RELEASE_VERSION}"], check=True)
+    # Les anciens install-codex-android construisent le SDK et laissent l’assistant préparer l’AVD.
     install = ("set -e\n"
                f"install-codex-android '{RELEASE_FLAKE}'\n"
                'profile="$HOME/.local/state/nix/profiles/codex-android"\n'
@@ -401,7 +402,7 @@ def install_android(ctid):
     if as_codex(ctid, install).returncode:
         raise SystemExit(f"Installation Android incomplète. Après correction, relance l’assistant avec --android {ctid}.")
     print("AVD prêt. Pour le démarrer sans fenêtre sous le compte codex, lance\n"
-          "  emulator @codex-api36 -no-window -accel on -gpu software -no-audio\n"
+          "  emulator @codex-medium-phone-api36 -no-window -accel on -gpu software -no-audio\n"
           "Dans un deuxième terminal du compte codex, lance wait-android-ready avant d’ouvrir l’application.")
 
 
@@ -411,7 +412,8 @@ def android_existing(ctid):
         raise SystemExit(problem)
     config = existing_config(ctid)
     changes = []
-    summary = f"Installer l’AVD Android 16 dans le LXC {ctid} ?\n"
+    summary = (f"Installer le Medium Phone Android 16 avec Google Play dans le LXC {ctid} ?\n"
+               "S’il existe, l’ancien AVD codex-api36 sera supprimé avec ses données.\n")
     if not kvm_accessible(ctid):
         devices = {k: v for k, v in config.items() if re.fullmatch(r"dev\d+", k)}
         slot = next((k for k, v in devices.items() if {"/dev/kvm", "path=/dev/kvm"} & set(v.split(","))), None)

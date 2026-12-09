@@ -112,13 +112,15 @@ Pour distribuer un skill avec une release, ajoute `codex/skills/default/<nom>/SK
 
 ### Lancer un émulateur Android
 
-L’option **Émulateur Android** fournit à Gradle la plateforme SDK Android 17 (API 37), les Build Tools 36.0.0 et 37.0.0, le NDK 27.1.12297006, CMake 3.22.1 et le JDK 17. Le compte `codex` reçoit automatiquement `JAVA_HOME` et `ANDROID_HOME` à l’ouverture du terminal. L’appareil virtuel `codex-api36` utilise une image AOSP Android 16 (API 36, x86_64). [SDK Android 17](https://developer.android.com/about/versions/17/setup-sdk) · [Compatibilité des versions Android](https://developer.android.com/guide/topics/manifest/uses-sdk-element)
+L’appareil virtuel `codex-medium-phone-api36` utilise le profil **Medium Phone** (1 080 × 2 400) et l’image **Google Play d’Android 16** (API 36, x86_64). Pour compiler les applications, Gradle dispose du SDK Android 17 (API 37), des Build Tools 36.0.0 et 37.0.0, du NDK 27.1.12297006, de CMake 3.22.1 et du JDK 17. Le compte `codex` reçoit automatiquement `JAVA_HOME` et `ANDROID_HOME` à l’ouverture du terminal. [Profils et images Android](https://developer.android.com/studio/run/managing-avds) · [SDK Android 17](https://developer.android.com/about/versions/17/setup-sdk)
 
 L’assistant utilise la transmission de périphérique de Proxmox VE 8.1 ou ultérieur pour donner à `codex` accès à `/dev/kvm`. Le nœud doit disposer de la virtualisation matérielle Intel VT-x ou AMD-V. Les composants du SDK sont téléchargés après acceptation de la licence. [Périphériques LXC dans Proxmox](https://pve.proxmox.com/pve-docs/pct.1.html) · [Accélération Android](https://developer.android.com/studio/run/emulator-acceleration) · [Licence du SDK](https://developer.android.com/studio/terms)
 
 L’option Android autorise le LXC à utiliser jusqu’à 4 Gio du swap du nœud Proxmox pour les pics de compilation. Avec 8 Gio de RAM ou moins, Gradle utilise un seul worker et compile Kotlin dans le même processus. Le profil limite le tas Java à 2 Gio et les métadonnées des classes (Metaspace) à 2 Gio. Tu peux adapter ces limites avec `-Dorg.gradle.jvmargs` lors de l’appel à Gradle. [Mémoire de Gradle pour les compilations Android](https://developer.android.com/build/optimize-your-build)
 
-Pour ajouter Android à un LXC existant ou mettre à niveau le SDK installé par la version 0.7.0, lance cette commande dans le shell Proxmox avec le CTID du conteneur concerné. L’assistant propose de porter la RAM à 8 Gio et la limite de swap à 4 Gio si leurs valeurs sont inférieures. Il réutilise les données de l’appareil virtuel existant.
+Si Android est déjà installé, `update` crée le Medium Phone, puis arrête et supprime l’ancien Pixel 2 `codex-api36` avec ses applications, ses données et ses instantanés. Les mises à jour suivantes réutilisent le Medium Phone.
+
+Pour ajouter Android à un LXC existant, lance cette commande dans le shell Proxmox avec le CTID du conteneur concerné. L’assistant propose de porter la RAM à 8 Gio et la limite de swap à 4 Gio si leurs valeurs sont inférieures.
 
 ```sh
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/lpoirothattermann/nixos-chatgpt-remote/main/install.sh)" -- --android CTID
@@ -129,7 +131,7 @@ Si le LXC a été créé avec le disque de 32 Gio, tu peux le porter à 64 Gio d
 Dans le terminal de `codex`, lance l’émulateur avec le rendu logiciel et l’accélération KVM. Le paquet active le mode sans fenêtre et désactive l’animation de démarrage. [Options de l’émulateur Android](https://developer.android.com/studio/run/emulator-commandline)
 
 ```sh
-emulator @codex-api36 -no-window -accel on -gpu software -no-audio
+emulator @codex-medium-phone-api36 -no-window -accel on -gpu software -no-audio
 ```
 
 Dans un deuxième terminal du compte `codex`, lance la commande suivante avant d’installer ou d’ouvrir l’application.
