@@ -7,7 +7,7 @@ Orca Desktop ── LAN privé ou Tailscale ──┐
 Orca Mobile ── LAN, Tailscale ou Relay ──┴── LXC NixOS → Orca Server → Codex et outils
 ```
 
-La version 0.1.0 utilise l’archive Linux autonome d’Orca Server 1.4.301 et Codex CLI 0.175.0. Nix vérifie les archives et `nix-ld` permet de conserver le Node livré par Orca. Desktop gère les projets et les terminaux à distance. Mobile permet notamment de suivre les agents, d’envoyer des entrées au terminal et de consulter les fichiers et les diffs. [Distribution serveur Orca](https://github.com/stablyai/orca/releases/tag/v1.4.301) · [Fonctions mobiles](https://orca.dev/docs/mobile)
+La version 0.1.1 utilise l’archive Linux autonome d’Orca Server 1.4.301 et Codex CLI 0.175.0. Nix vérifie les archives et `nix-ld` permet de conserver le Node livré par Orca. Desktop gère les projets et les terminaux à distance. Mobile permet notamment de suivre les agents, d’envoyer des entrées au terminal et de consulter les fichiers et les diffs. [Distribution serveur Orca](https://github.com/stablyai/orca/releases/tag/v1.4.301) · [Fonctions mobiles](https://orca.dev/docs/mobile)
 
 ## Installer depuis Proxmox
 
@@ -16,10 +16,12 @@ Utilise le shell **root d’un nœud Proxmox VE 9 amd64** avec un pont réseau, 
 Depuis le répertoire `/root`, télécharge et lance l’assistant.
 
 ```sh
-curl -fLO https://raw.githubusercontent.com/lpoirothattermann/nixos-orca-devbox/0.1.0/installer-proxmox && python3 installer-proxmox
+curl -fLO https://raw.githubusercontent.com/lpoirothattermann/nixos-orca-devbox/0.1.1/installer-proxmox && python3 installer-proxmox
 ```
 
-Choisis le CTID, le stockage, les ressources, le pont et le mode IPv4. L’assistant vérifie le SHA-256 du modèle NixOS 26.11, crée le conteneur, attend le réseau et active le flake de la release. Android, les agents supplémentaires, Tailscale et l’accès des agents à Docker se choisissent séparément. Le mode **sdk** inclut les outils de compilation, le mode **emulator** ajoute l’AVD. [Modèle NixOS utilisé](https://hydra.nixos.org/build/356767104)
+L’assistant affiche ses fenêtres dans le terminal Proxmox et installe `whiptail` sur le nœud si nécessaire. Utilise les **flèches** pour choisir, **Tab** pour changer de bouton et **Entrée** pour valider. Vérifie le récapitulatif puis sélectionne **Créer**. Pour utiliser les questions en texte simple, ajoute `--text` à la commande.
+
+Choisis le CTID, le stockage, les ressources, le pont et le mode IPv4. Après ta confirmation, l’assistant vérifie le SHA-256 du modèle NixOS 26.11, crée le conteneur, attend le réseau et active le flake de la release. Android, les agents supplémentaires, Tailscale et l’accès des agents à Docker se choisissent séparément. Le mode **sdk** inclut les outils de compilation, le mode **emulator** ajoute l’AVD. [Modèle NixOS utilisé](https://hydra.nixos.org/build/356767104)
 
 Le fichier reste dans `/root`. Pour reprendre une installation interrompue, lance `python3 /root/installer-proxmox --resume 201`. Pour appairer un nouvel appareil, lance `python3 /root/installer-proxmox --pair 201`. Remplace `201` par ton CTID.
 
@@ -121,4 +123,4 @@ Une modification de `host.nix` seule se déploie avec la dernière commande. Pou
 | Agent absent ou en attente | Lance `orca-ide agent installed` et `codex login status` comme `orca`. Une demande d’approbation se traite dans la session de l’agent. |
 | Émulateur arrêté | Lance `emulator -accel-check` et `adb devices`. Vérifie le périphérique KVM dans `pct config CTID`, puis la RAM et le swap alloués. |
 
-Les résultats des essais sur Proxmox, les clients et les limites observées sont consignés dans les [notes de la version 0.1.0](https://github.com/lpoirothattermann/nixos-orca-devbox/releases/tag/0.1.0).
+Les [notes de la version 0.1.1](https://github.com/lpoirothattermann/nixos-orca-devbox/releases/tag/0.1.1) couvrent les essais de l’assistant. Les essais du LXC et des clients sont détaillés dans les [notes de la version 0.1.0](https://github.com/lpoirothattermann/nixos-orca-devbox/releases/tag/0.1.0).

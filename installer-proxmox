@@ -17,7 +17,7 @@ import uuid
 from ipaddress import IPv4Address, IPv4Interface, IPv4Network
 from pathlib import Path
 
-RELEASE = "0.1.0"
+RELEASE = "0.1.1"
 SOURCE = f"github:lpoirothattermann/nixos-orca-devbox/{RELEASE}"
 HYDRA = 356767104
 TEMPLATE_SHA256 = "f0df3387d8fa6fa88d9fa3f1bf86848ada2e108c3a8f2db191436deb5aa92183"
@@ -40,73 +40,119 @@ def as_orca(ctid, *args, **kwargs):
     return shell(ctid, 'exec runuser -l orca -c "$1"', command, **kwargs)
 
 
-def ask(label, default=None):
-    value = input(f"{label}" + (f" [{default}]" if default is not None else "") + " ").strip()
-    return value or default
+class Prompts:
+    def __init__(self, text):
+        self.windows = (not text and sys.stdin.isatty() and sys.stdout.isatty()
+                        and os.environ.get("TERM", "") not in ("", "dumb"))
+        if self.windows and not shutil.which("whiptail"):
+            print("Installation de whiptail pour afficher les menus sur le nœud Proxmox…", flush=True)
+            if subprocess.run(["apt-get", "install", "-y", "--no-install-recommends", "whiptail"]).returncode:
+                raise SystemExit("L’installation de whiptail a échoué. Vérifie les dépôts du nœud avec apt-get update "
+                                 "puis relance l’assistant, ou utilise --text.")
+
+    def dialog(self, *args, allow_no=False):
+        result = subprocess.run(["whiptail", "--title", "Orca Devbox · Proxmox",
+                                 "--ok-button", "Valider", "--cancel-button", "Annuler", *args],
+                                stderr=subprocess.PIPE, text=True)
+        if result.returncode == 0:
+            return result.stderr.strip()
+        if result.returncode == 1 and allow_no and not result.stderr.strip():
+            return None
+        if result.returncode in (1, 255) and not result.stderr.strip():
+            raise SystemExit("Assistant interrompu.")
+        raise SystemExit(result.stderr.strip() or "Impossible d’afficher le menu whiptail.")
+
+    def ask(self, label, default=None):
+        if self.windows:
+            return self.dialog("--inputbox", label, "0", "0", default or "")
+        value = input(f"{label}" + (f" [{default}]" if default is not None else "") + " ").strip()
+        return value or default
+
+    def choose(self, label, choices, default):
+        if self.windows:
+            labels = choices if isinstance(choices, dict) else {value: value for value in choices}
+            entries = [part for entry in labels.items() for part in entry]
+            return self.dialog("--default-item", default, "--notags", "--menu", label, "0", "0", "0", *entries)
+        while True:
+            value = self.ask(f"{label} ({' / '.join(choices)})", default)
+            if value in choices:
+                return value
+
+    def yes(self, label, default=False, accept="Oui", decline="Non"):
+        if self.windows:
+            focus = [] if default else ["--defaultno"]
+            return self.dialog("--yes-button", accept, "--no-button", decline, *focus,
+                               "--yesno", label, "0", "0", allow_no=True) is not None
+        return self.choose(label, ["o", "n"], "o" if default else "n") == "o"
+
+    def message(self, label):
+        if self.windows:
+            self.dialog("--msgbox", label, "0", "0")
+        else:
+            print(label)
+
+    def number(self, label, default, minimum=1, maximum=999999999):
+        while True:
+            value = self.ask(label, str(default))
+            if value.isascii() and value.isdecimal() and minimum <= int(value) <= maximum:
+                return int(value)
+            self.message(f"Saisis un entier entre {minimum} et {maximum}.")
 
 
-def choose(label, choices, default):
-    while True:
-        value = ask(f"{label} ({' / '.join(choices)})", default)
-        if value in choices:
-            return value
-
-
-def yes(label, default=False):
-    return choose(label, ["o", "n"], "o" if default else "n") == "o"
-
-
-def number(label, default, minimum=1, maximum=999999999):
-    while True:
-        value = ask(label, str(default))
-        if value.isascii() and value.isdecimal() and minimum <= int(value) <= maximum:
-            return int(value)
-        print(f"Saisis un entier entre {minimum} et {maximum}.")
-
-
-def configure(source):
+def configure(source, ui):
     node = socket.gethostname().split(".")[0]
     bridges = [n["iface"] for n in pve(f"/nodes/{node}/network", "--type", "any_bridge")]
     stores = [s["storage"] for s in pve(f"/nodes/{node}/storage", "--enabled", "1")
               if s.get("active") and {"rootdir", "ct-vol"}.intersection(s["content"].split(","))]
     if not bridges or not stores:
         raise SystemExit("Un pont et un stockage actif acceptant des conteneurs sont nécessaires.")
-    ctid = number("Identifiant du LXC", pve("/cluster/nextid"), 100)
-    pve("/cluster/nextid", "--vmid", str(ctid))
-    storage = choose("Stockage", stores, "local-lvm" if "local-lvm" in stores else stores[0])
-    modes = ["off", "sdk"]
+    while True:
+        ctid = ui.number("Identifiant du LXC", pve("/cluster/nextid"), 100)
+        try:
+            pve("/cluster/nextid", "--vmid", str(ctid))
+            break
+        except subprocess.CalledProcessError:
+            ui.message(f"Proxmox a refusé l’identifiant {ctid}. Choisis un identifiant libre.")
+    storage = ui.choose("Stockage du conteneur", stores, "local-lvm" if "local-lvm" in stores else stores[0])
+    modes = {"off": "Sans Android", "sdk": "SDK et NDK pour compiler les applications"}
     if Path("/dev/kvm").is_char_device():
-        modes.append("emulator")
-    android = choose("Android", modes, "off")
-    if android != "off" and not yes("Accepter la licence du SDK Android https://developer.android.com/studio/terms ?"):
+        modes["emulator"] = "SDK, NDK et émulateur avec KVM"
+    android = ui.choose("Développement Android", modes, "off")
+    if android != "off" and not ui.yes("Accepter la licence du SDK Android https://developer.android.com/studio/terms ?"):
         raise SystemExit("Installation annulée avant création du LXC.")
     emulator = android == "emulator"
-    cores = number("Cœurs", 6 if emulator else 4)
-    memory = number("RAM en Mio", 12288 if emulator else 8192, 1024)
-    disk = number("Disque en Gio", 80 if emulator else 48, 8)
-    bridge = choose("Pont", bridges, "vmbr0" if "vmbr0" in bridges else bridges[0])
+    cores = ui.number("Nombre de cœurs", 6 if emulator else 4)
+    memory = ui.number("RAM en Mio", 12288 if emulator else 8192, 1024)
+    disk = ui.number("Disque en Gio", 80 if emulator else 48, 8)
+    bridge = ui.choose("Pont réseau", bridges, "vmbr0" if "vmbr0" in bridges else bridges[0])
     network = f"name=eth0,bridge={bridge},ip=dhcp"
-    if choose("Réseau IPv4", ["dhcp", "statique"], "dhcp") == "statique":
+    network_label = f"DHCP sur {bridge}"
+    if ui.choose("Réseau IPv4", {"dhcp": "Automatique (DHCP)", "statique": "Adresse statique"}, "dhcp") == "statique":
         while True:
             try:
-                address = ask("Adresse IPv4/CIDR")
+                address = ui.ask("Adresse IPv4 du LXC avec son préfixe (CIDR)")
                 if not address or "/" not in address:
                     raise ValueError
                 interface = IPv4Interface(address)
-                gateway = IPv4Address(ask("Passerelle IPv4"))
+                gateway = IPv4Address(ui.ask("Passerelle IPv4"))
                 if gateway == interface.ip or (interface.network.prefixlen < 31 and
                         interface.ip in (interface.network.network_address, interface.network.broadcast_address)):
                     raise ValueError
                 network = f"name=eth0,bridge={bridge},ip={interface},gw={gateway}"
+                network_label = f"{interface} sur {bridge}, passerelle {gateway}"
                 break
             except (TypeError, ValueError):
-                print("Vérifie l’adresse, le préfixe et la passerelle.")
-    lan = yes("Autoriser Orca depuis le sous-réseau privé du LXC ?", True)
-    tailscale = yes("Installer Tailscale pour accéder au LXC et aux applications ?")
-    docker = yes("Autoriser les agents à utiliser Docker (droits équivalents à root dans le LXC) ?")
-    agents = [name for name in ("claude-code", "opencode") if yes(f"Ajouter {name} à Codex ?")]
-    print(f"Création de orca-{ctid} sur {node}, {cores} cœurs, {memory} Mio, {disk} Gio sur {storage}.")
-    if not yes("Créer le conteneur ?"):
+                ui.message("Vérifie l’adresse, le préfixe et la passerelle.")
+    lan = ui.yes("Autoriser Orca depuis le sous-réseau privé du LXC ?", True)
+    tailscale = ui.yes("Installer Tailscale pour accéder au LXC et aux applications ?")
+    docker = ui.yes("Autoriser les agents à utiliser Docker (droits équivalents à root dans le LXC) ?")
+    agents = [name for name in ("claude-code", "opencode") if ui.yes(f"Ajouter {name} à Codex ?")]
+    summary = (f"Créer orca-{ctid} sur {node} ?\n\n"
+               f"{cores} cœurs, {memory} Mio de RAM, {disk} Gio sur {storage}\n"
+               f"Réseau : {network_label}\nAndroid : {modes[android]}\n"
+               f"Accès LAN : {'oui' if lan else 'non'} · Tailscale : {'oui' if tailscale else 'non'}\n"
+               f"Accès Docker : {'oui' if docker else 'non'}\nAgents : {', '.join(['Codex', *agents])}")
+    if not ui.yes(summary, accept="Créer", decline="Annuler"):
         raise SystemExit("Installation annulée.")
     return dict(ctid=ctid, storage=storage, android=android, cores=cores, memory=memory, disk=disk,
                 network=network, lan=lan, tailscale=tailscale, docker=docker, agents=agents,
@@ -221,9 +267,9 @@ def install(s):
     print(f"Orca est prêt. Console du LXC : pct enter {ctid}\nAdresse IPv4 : {interface.ip}", flush=True)
 
 
-def pairing(ctid):
+def pairing(ctid, ui):
     as_orca(ctid, "systemctl", "--user", "is-active", "--quiet", "orca-serve", check=True)
-    if as_orca(ctid, "codex", "login", "status", capture_output=True).returncode and yes("Connecter Codex à ChatGPT ?", True):
+    if as_orca(ctid, "codex", "login", "status", capture_output=True).returncode and ui.yes("Connecter Codex à ChatGPT ?", True):
         print("Ouvre le lien affiché et saisis le code. Active au besoin la connexion par code dans ChatGPT.", flush=True)
         as_orca(ctid, "codex", "login", "--device-auth")
     addresses = {}
@@ -241,13 +287,15 @@ def pairing(ctid):
             return data.get("TailscaleIPs", []) if data.get("BackendState") == "Running" else []
 
         ips = tail_addresses()
-        if not ips and yes("Connecter Tailscale ?", True):
+        if not ips and ui.yes("Connecter Tailscale ?", True):
             shell(ctid, "tailscale up --qr --timeout=2m")
             ips = tail_addresses()
         if ipv4 := next((ip for ip in ips if ":" not in ip), None):
             addresses["tailscale"] = str(IPv4Address(ipv4))
-    routes = list(addresses)
-    mode = choose("Appairer Orca Mobile", routes + ["relay", "passer"], next(iter(addresses), "relay"))
+    routes = {route: f"{'Réseau local' if route == 'lan' else 'Tailscale'} ({ip})"
+              for route, ip in addresses.items()}
+    mode = ui.choose("Appairer Orca Mobile", {**routes, "relay": "Orca Relay", "passer": "Passer cette étape"},
+                     next(iter(routes), "relay"))
     if mode != "passer":
         print("Dans Orca Mobile, utilise Scan code ou Paste code, puis confirme avec Pair.", flush=True)
         if mode == "relay":
@@ -256,8 +304,10 @@ def pairing(ctid):
             as_orca(ctid, "orca-ide", "pair", "--mobile", "--relay", check=True)
         else:
             as_orca(ctid, "orca-ide", "pair", "--mobile", "--address", addresses[mode], check=True)
+        if ui.windows and routes:
+            input("Une fois le code scanné ou le lien copié, appuie sur Entrée pour continuer. ")
     if routes:
-        mode = choose("Appairer Orca Desktop", routes + ["passer"], routes[0])
+        mode = ui.choose("Appairer Orca Desktop", {**routes, "passer": "Passer cette étape"}, next(iter(routes)))
         if mode != "passer":
             print("Dans Settings → Remote Orca Servers → Add server, choisis Paste access link.", flush=True)
             as_orca(ctid, "orca-ide", "pair", "--address", addresses[mode], check=True)
@@ -271,16 +321,18 @@ def main():
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--resume", type=int, metavar="CTID", help="reprendre une création interrompue")
     action.add_argument("--pair", type=int, metavar="CTID", help="appairer les clients d’une devbox existante")
+    parser.add_argument("--text", action="store_true", help="utiliser les questions en texte simple")
     parser.add_argument("--source", default=SOURCE, help="référence de flake accessible depuis le LXC")
     args = parser.parse_args()
     if os.geteuid() or not all(shutil.which(x) for x in ("pct", "pvesh", "curl")):
         raise SystemExit("Exécute cet assistant en root depuis le shell du nœud Proxmox.")
+    ui = Prompts(args.text)
     if args.pair is not None:
-        pairing(args.pair)
+        pairing(args.pair, ui)
         return
     if os.uname().machine != "x86_64":
         raise SystemExit("Cette version cible les nœuds Proxmox amd64.")
-    s = None if args.resume is not None else configure(args.source)
+    s = None if args.resume is not None else configure(args.source, ui)
     ctid = args.resume if s is None else s["ctid"]
     STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
     pending = STATE / f"{ctid}.json"
@@ -299,8 +351,8 @@ def main():
         print(f"En cas d’interruption, relance cet assistant avec --resume {ctid}.", flush=True)
         install(s)
         pending.unlink()
-    if yes("Configurer les comptes et les appareils maintenant ?", True):
-        pairing(ctid)
+    if ui.yes("Configurer les comptes et les appareils maintenant ?", True):
+        pairing(ctid, ui)
     else:
         print(f"Pour terminer l’appairage, relance cet assistant avec --pair {ctid}.")
 
