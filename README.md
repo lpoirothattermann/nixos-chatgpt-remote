@@ -42,7 +42,9 @@ En passant à la version sans écran, les paquets du bureau disparaissent du sys
 
 Depuis la version 0.3.1, l’assistant lance cette procédure dans le shell Proxmox à la fin de la création du LXC, après l’étape Tailscale.
 
-1. **Connecte ton compte ChatGPT.** Si une connexion est nécessaire, scanne le QR code **ChatGPT** affiché dans le shell Proxmox, puis saisis sur ton téléphone le code de connexion indiqué par Codex. Depuis la version 0.3.2, l’assistant génère ce QR code sur le nœud Proxmox à partir du lien fourni par Codex. Le lien reste aussi affiché en clair. La connexion par code doit être activée dans les paramètres de sécurité du compte ou autorisée par l’administrateur de l’espace de travail. [Authentification Codex](https://learn.chatgpt.com/docs/auth#login-on-headless-devices)
+Pour connecter Codex CLI avant l’appairage, ouvre **Paramètres → Sécurité** dans ChatGPT et active **Enable device code sign-in for Codex, Excel, PowerPoint, and Word**. Dans un espace de travail géré, l’administrateur doit autoriser la connexion par code. [Authentification Codex](https://learn.chatgpt.com/docs/auth#login-on-headless-devices)
+
+1. **Connecte ton compte ChatGPT.** Si une connexion est nécessaire, scanne le QR code **ChatGPT** affiché dans le shell Proxmox, puis saisis sur ton téléphone le code de connexion indiqué par Codex. Depuis la version 0.3.2, l’assistant génère ce QR code sur le nœud Proxmox à partir du lien fourni par Codex. Le lien reste aussi affiché en clair.
 2. **Ajoute le LXC dans ChatGPT.** L’assistant affiche ensuite un code d’appairage temporaire. Dans l’application ChatGPT du même compte et du même espace de travail, ouvre **Codex** (ou **Remote**), ajoute un hôte et saisis ce deuxième code. Choisis ensuite le LXC et le dossier de ton projet. [Appairage Codex Remote](https://learn.chatgpt.com/docs/developer-commands#codex-remote-control)
 
 Pour reprendre après une interruption ou renouveler un code d’appairage expiré sur un LXC existant, lance cette commande dans le shell Proxmox avec le CTID du conteneur démarré.
