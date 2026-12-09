@@ -7,30 +7,30 @@ Orca Desktop ── LAN privé ou Tailscale ──┐
 Orca Mobile ── LAN, Tailscale ou Relay ──┴── LXC NixOS → Orca Server → Codex et outils
 ```
 
-La version 0.1.1 utilise l’archive Linux autonome d’Orca Server 1.4.301 et Codex CLI 0.175.0. Nix vérifie les archives et `nix-ld` permet de conserver le Node livré par Orca. Desktop gère les projets et les terminaux à distance. Mobile permet notamment de suivre les agents, d’envoyer des entrées au terminal et de consulter les fichiers et les diffs. [Distribution serveur Orca](https://github.com/stablyai/orca/releases/tag/v1.4.301) · [Fonctions mobiles](https://orca.dev/docs/mobile)
+La version 0.1.2 utilise l’archive Linux autonome d’Orca Server 1.4.301 et Codex CLI 0.175.0. Nix vérifie les archives et `nix-ld` permet de conserver le Node livré par Orca. Desktop gère les projets et les terminaux à distance. Mobile permet notamment de suivre les agents, d’envoyer des entrées au terminal et de consulter les fichiers et les diffs. [Distribution serveur Orca](https://github.com/stablyai/orca/releases/tag/v1.4.301) · [Fonctions mobiles](https://orca.dev/docs/mobile)
 
 ## Installer depuis Proxmox
 
-Utilise le shell **root d’un nœud Proxmox VE 9 amd64** avec un pont réseau, un stockage acceptant les conteneurs et un accès sortant à Internet depuis le nœud et le LXC. Prévois 4 cœurs, 8 Gio de RAM et 48 Gio de disque. Pour l’émulateur, l’assistant propose 6 cœurs, 12 Gio de RAM et 80 Gio de disque. L’option émulateur exige que le nœud dispose de `/dev/kvm`.
-
-Depuis le répertoire `/root`, télécharge et lance l’assistant.
+Dans l’interface de **Proxmox VE 9 amd64**, ouvre le **Shell** du nœud en tant que **root**. Le nœud doit disposer d’un pont réseau, d’un stockage acceptant les conteneurs et d’un accès Internet sortant pour lui-même et le LXC.
 
 ```sh
-curl -fLO https://raw.githubusercontent.com/lpoirothattermann/nixos-orca-devbox/0.1.1/installer-proxmox && python3 installer-proxmox
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/lpoirothattermann/nixos-orca-devbox/main/install.sh)"
 ```
 
-L’assistant affiche ses fenêtres dans le terminal Proxmox et installe `whiptail` sur le nœud si nécessaire. Utilise les **flèches** pour choisir, **Tab** pour changer de bouton et **Entrée** pour valider. Vérifie le récapitulatif puis sélectionne **Créer**. Pour utiliser les questions en texte simple, ajoute `--text` à la commande.
+1. **Règle le LXC.** L’assistant propose le prochain CTID libre, 8 Gio de RAM, 64 Gio de disque et le stockage disponible. Si le nœud dispose de `/dev/kvm`, il propose aussi l’émulateur Android. Choisis **Non** pour l’omettre ou **SDK seul** pour compiler. En IPv4 statique, les CTID de 100 à 254 proposent `192.168.1.<CTID>/24` et la passerelle `192.168.1.1`. Adapte ces valeurs à ton LAN ou choisis **DHCP**.
+2. **Vérifie le tableau.** Chaque ligne est modifiable, y compris les 4 cœurs proposés, le pont et l’archive NixOS. **Options Orca** regroupe le LAN privé, Tailscale, l’accès des agents au socket Docker, Claude Code et OpenCode. Codex est inclus. Utilise les flèches et **Entrée** pour ouvrir un réglage, **Espace** pour cocher une option et **Tab** pour changer de bouton.
+3. **Choisis Installer, puis Créer.** **Revenir** rouvre le tableau avec tes réglages. Le terminal affiche les étapes de création, de construction NixOS et de démarrage d’Orca. À la fin, il affiche l’IPv4, la commande de terminal sous `orca` et la clé SSH publique pour Git.
 
-Choisis le CTID, le stockage, les ressources, le pont et le mode IPv4. Après ta confirmation, l’assistant vérifie le SHA-256 du modèle NixOS 26.11, crée le conteneur, attend le réseau et active le flake de la release. Android, les agents supplémentaires, Tailscale et l’accès des agents à Docker se choisissent séparément. Le mode **sdk** inclut les outils de compilation, le mode **emulator** ajoute l’AVD. [Modèle NixOS utilisé](https://hydra.nixos.org/build/356767104)
+Le lanceur vérifie le SHA-256 de l’assistant avant de le conserver dans `/root/installer-proxmox`. L’assistant installe `whiptail` sur le nœud si nécessaire. Le modèle LXC NixOS 26.11 est lui aussi vérifié, y compris si tu choisis une copie locale sous **Archive**. Pour reproduire exactement cette version, remplace `main` par `0.1.2` dans la commande. [Modèle NixOS utilisé](https://hydra.nixos.org/build/356767104)
 
-Le fichier reste dans `/root`. Pour reprendre une installation interrompue, lance `python3 /root/installer-proxmox --resume 201`. Pour appairer un nouvel appareil, lance `python3 /root/installer-proxmox --pair 201`. Remplace `201` par ton CTID.
+Pour reprendre une installation interrompue, lance `python3 /root/installer-proxmox --resume 102`. Pour appairer un appareil, lance `python3 /root/installer-proxmox --pair 102`. Remplace `102` par ton CTID. L’option `--text` donne accès aux mêmes réglages sous forme de liste numérotée.
 
 ## Connecter les comptes et les appareils
 
 L’assistant exécute les commandes dans le LXC sous **orca**. Pour les lancer toi-même, ouvre `pct enter 201` sur Proxmox, puis `/bin/sh -l` et `su - orca`. Le serveur démarre automatiquement, indépendamment de cette console.
 
-1. **Codex.** Lance `codex login --device-auth`. Ouvre le lien sur ton téléphone, saisis le code et vérifie avec `codex login status`. Si le code est refusé, active la connexion par code dans les paramètres de sécurité ChatGPT ou auprès de l’administrateur du workspace. Le compte *System default* d’Orca utilise ce login. [Authentification Codex](https://developers.openai.com/codex/auth)
-2. **Tailscale, si choisi.** L’assistant propose le lien et le QR natifs. Pour reprendre manuellement, lance `tailscale up --qr` en root **dans le LXC**. `tailscale ip -4` donne l’adresse à annoncer aux clients du même tailnet.
+1. **Tailscale, si choisi.** L’assistant propose le lien et le QR natifs. Pour reprendre manuellement, lance `tailscale up --qr` en root **dans le LXC**. `tailscale ip -4` donne l’adresse à annoncer aux clients du même tailnet.
+2. **Codex.** L’assistant lance `codex login --device-auth` et affiche le QR du lien de connexion si `qrencode` peut être installé sur le nœud et si le terminal est assez large. Scanne-le ou ouvre le lien sur ton téléphone, puis saisis le code de Codex. Vérifie avec `codex login status`. Si le code est refusé, active la connexion par code dans les paramètres de sécurité ChatGPT ou auprès de l’administrateur du workspace. Le compte *System default* d’Orca utilise ce login. [Authentification Codex](https://developers.openai.com/codex/auth)
 3. **Mobile en direct.** Lance `orca-ide pair --mobile --address ADRESSE` avec l’IPv4 privée du LXC ou son IPv4 Tailscale. Dans Orca Mobile, choisis **Scan code** pour le QR ou **Paste code** pour le lien. Vérifie l’adresse du serveur, puis confirme avec **Pair**.
 4. **Mobile via Orca Relay.** Lance `orca-ide auth login`, approuve le code dans le navigateur du téléphone, puis lance `orca-ide pair --mobile --relay`. Cette route fonctionne sans VPN. L’autorisation du compte Orca est distincte de celle de ChatGPT.
 5. **Desktop.** Lance `orca-ide pair --address ADRESSE`. Dans **Settings → Remote Orca Servers → Add server → Paste access link**, colle le lien et enregistre le serveur. Sélectionne-le ensuite comme hôte du projet. Sur la version livrée, Desktop utilise le LAN ou le tailnet. [Serveurs distants](https://orca.dev/docs/remote-servers) · [Orca Mobile](https://orca.dev/docs/mobile)
@@ -41,7 +41,7 @@ Pour un nouvel appareil, relance l’appairage sous `orca`. Liste les autorisati
 
 Place tes dépôts dans **`~/Code`**. Utilise le sélecteur de projets d’Orca ou enregistre un dépôt existant avec `orca-ide repo add --path "$HOME/Code/mon-projet"`. Choisis Codex dans le projet. `orca-ide agent installed` liste les agents détectés sur le serveur. Claude Code et OpenCode utilisent leur propre authentification dans un terminal du compte `orca`. Pour ajouter un autre agent pris en charge, ajoute son paquet à `environment.systemPackages` dans `host.nix`, applique la configuration et vérifie sa détection. [Agents pris en charge](https://orca.dev/docs/agents/supported)
 
-- **Développement.** Git, client SSH, CMake, Python 3, ripgrep, lazygit, btop et htop sont installés. Pour Git par SSH, lance `ssh-keygen -t ed25519`, puis enregistre la clé **publique** `~/.ssh/id_ed25519.pub` auprès de ta forge.
+- **Développement.** Git, client SSH, CMake, Python 3, ripgrep, lazygit, btop et htop sont installés. L’assistant prépare une clé Ed25519 sans phrase de passe sous le compte `orca` si la paire est absente. Enregistre la clé **publique** `~/.ssh/id_ed25519.pub` affichée à la fin de l’installation auprès de ta forge. La clé privée reste dans le home du LXC.
 - **Node.** Node 26, Node 24, npm et pnpm sont fournis. `node`, `npm` et `npx` suivent `.nvmrc` ou `.node-version` via mise. Pour une autre version déclarée par ton projet, utilise `mise install` dans le dépôt. [Node avec mise](https://mise.jdx.dev/lang/node.html)
 - **Docker.** Le socket active Docker Engine à la demande. Avec l’accès accordé, utilise `docker compose up -d` et `lazydocker`. Le groupe `docker` donne des droits équivalents à root dans le LXC. Proxmox conserve un conteneur non privilégié avec `nesting` et `keyctl`. Les ports publiés sans adresse explicite sont liés à loopback. [Permissions Docker](https://docs.docker.com/engine/install/linux-postinstall/) · [Ports publiés](https://docs.docker.com/engine/network/port-publishing/)
 
@@ -67,6 +67,8 @@ Pour ouvrir l’application depuis ton téléphone, connecte-le au même tailnet
 **Réseau.** Le LAN autorise TCP 6768 depuis le préfixe privé choisi. Tailscale utilise le mode userspace, sans périphérique TUN. Une connexion autorisée arrive sur le même port de localhost : configure les *grants* du tailnet pour les appareils et ports voulus, par exemple 6768 et 3000. Une règle de tailnet large permettrait aussi d’atteindre ADB ou un port de débogage Chrome. [Tailscale dans LXC](https://tailscale.com/docs/features/containers/lxc/lxc-unprivileged) · [Trafic entrant en mode userspace](https://tailscale.com/docs/reference/faq/other-vpns#userspace-networking)
 
 ### Android
+
+Pour ajouter Android après la création, lance `python3 /root/installer-proxmox --android 102` sur le nœud. Choisis le SDK ou l’émulateur. L’assistant présente les changements de ressources et de périphériques avant confirmation. Il adapte l’affectation `devbox.android` du fichier `host.nix` généré, applique la configuration et redémarre le LXC. Termine tes tâches avant de confirmer. Si tu as réécrit ce bloc Nix, tu peux régler le profil dans ta configuration et appliquer le flake toi-même.
 
 Les profils Android installent le JDK 17 headless, la plateforme API 37, les Build Tools 36.0.0 et 37.0.0, le NDK 30, CMake et ADB. Utilise le wrapper Gradle du projet. Le SDK est en lecture seule dans le magasin Nix. Les AVD et les caches Gradle restent dans le home. En mode émulateur, `android-emulator` crée le Medium Phone Google APIs x86_64 au premier lancement et le démarre sans fenêtre. Le périphérique `/dev/kvm` appartient à `orca` en mode `0600` et lui permet de lancer des machines virtuelles utilisant le noyau de l’hôte.
 
@@ -112,6 +114,8 @@ nixos-rebuild switch --flake .#devbox
 
 Une modification de `host.nix` seule se déploie avec la dernière commande. Pour revenir à la génération système précédente, lance `nixos-rebuild switch --rollback --no-reexec`, puis restaure les deux fichiers conservés avant le prochain rebuild. Cette commande utilise le `nixos-rebuild` déjà installé. Une génération Nix couvre les logiciels et la configuration système. Pour retrouver aussi une base Orca, un dépôt, un AVD ou des identifiants dans leur état antérieur, utilise une sauvegarde Proxmox du LXC réalisée avant la mise à jour. [Releases du projet](https://github.com/lpoirothattermann/nixos-orca-devbox/releases)
 
+**Pour publier une version du projet**, règle `RELEASE` dans `installer-proxmox`, puis `version` et `digest` dans `install.sh` avec le résultat de `sha256sum installer-proxmox`. Lance `python3 -m unittest discover -s tests`. Publie le tag et joins le fichier `installer-proxmox` à sa release avant de diffuser le lanceur sur `main`.
+
 ## Dépannage
 
 | Symptôme | Vérification |
@@ -123,4 +127,4 @@ Une modification de `host.nix` seule se déploie avec la dernière commande. Pou
 | Agent absent ou en attente | Lance `orca-ide agent installed` et `codex login status` comme `orca`. Une demande d’approbation se traite dans la session de l’agent. |
 | Émulateur arrêté | Lance `emulator -accel-check` et `adb devices`. Vérifie le périphérique KVM dans `pct config CTID`, puis la RAM et le swap alloués. |
 
-Les [notes de la version 0.1.1](https://github.com/lpoirothattermann/nixos-orca-devbox/releases/tag/0.1.1) couvrent les essais de l’assistant. Les essais du LXC et des clients sont détaillés dans les [notes de la version 0.1.0](https://github.com/lpoirothattermann/nixos-orca-devbox/releases/tag/0.1.0).
+Les [notes de la version 0.1.2](https://github.com/lpoirothattermann/nixos-orca-devbox/releases/tag/0.1.2) couvrent les essais du parcours d’installation. Les essais des clients et des outils de développement sont détaillés dans les [notes de la version 0.1.0](https://github.com/lpoirothattermann/nixos-orca-devbox/releases/tag/0.1.0).
