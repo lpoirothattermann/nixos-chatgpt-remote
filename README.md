@@ -13,13 +13,15 @@ La version 0.1.0 utilise l’archive Linux autonome d’Orca Server 1.4.301 et C
 
 Utilise le shell **root d’un nœud Proxmox VE 9 amd64** avec un pont réseau, un stockage acceptant les conteneurs et un accès sortant à Internet depuis le nœud et le LXC. Prévois 4 cœurs, 8 Gio de RAM et 48 Gio de disque. Pour l’émulateur, l’assistant propose 6 cœurs, 12 Gio de RAM et 80 Gio de disque. L’option émulateur exige que le nœud dispose de `/dev/kvm`.
 
+Depuis le répertoire `/root`, télécharge et lance l’assistant.
+
 ```sh
-f=$(mktemp) && curl -fsSLo "$f" https://raw.githubusercontent.com/lpoirothattermann/nixos-orca-devbox/0.1.0/installer-proxmox && python3 "$f"
+curl -fLO https://raw.githubusercontent.com/lpoirothattermann/nixos-orca-devbox/0.1.0/installer-proxmox && python3 installer-proxmox
 ```
 
 Choisis le CTID, le stockage, les ressources, le pont et le mode IPv4. L’assistant vérifie le SHA-256 du modèle NixOS 26.11, crée le conteneur, attend le réseau et active le flake de la release. Android, les agents supplémentaires, Tailscale et l’accès des agents à Docker se choisissent séparément. Le mode **sdk** inclut les outils de compilation, le mode **emulator** ajoute l’AVD. [Modèle NixOS utilisé](https://hydra.nixos.org/build/356767104)
 
-Garde la variable `f` dans le shell pour relancer l’assistant. Après une interruption, utilise `python3 "$f" --resume 201` avec ton CTID. Après une installation terminée, `python3 "$f" --pair 201` rouvre l’appairage. Depuis un nouveau shell, reprends la commande de téléchargement en ajoutant l’option à la fin.
+Le fichier reste dans `/root`. Pour reprendre une installation interrompue, lance `python3 /root/installer-proxmox --resume 201`. Pour appairer un nouvel appareil, lance `python3 /root/installer-proxmox --pair 201`. Remplace `201` par ton CTID.
 
 ## Connecter les comptes et les appareils
 
