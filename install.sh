@@ -6,8 +6,8 @@ if (( EUID != 0 )); then
     exit 1
 fi
 
-version=0.1.10
-digest=296e0c5b5eb61f61752bb2d509346b3d8c20227c35a3bc03561df6e8f6566002
+version=1.0.0
+digest=dc23c3f997d9a32da92b69aa50371fae1c11eca8e5ffc89836d8e1ee73a42344
 installer=/root/installer-proxmox
 download=$(mktemp "${installer}.XXXXXXXX")
 trap 'rm -f -- "$download"' EXIT

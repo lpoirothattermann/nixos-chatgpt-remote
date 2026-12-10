@@ -16,8 +16,6 @@ in {
       default = "off";
       description = "SDK/NDK Android et, en mode emulator, AVD x86_64 avec KVM.";
     };
-    # Les host.nix produits jusqu’en 0.1.4 contiennent encore ce réglage.
-    tailscale = lib.mkSinkUndeclaredOptions { };
     dockerAccess = lib.mkEnableOption "l’accès de l’utilisateur orca au socket Docker";
     extraAgents = lib.mkOption {
       type = lib.types.listOf (lib.types.enum [ "claude-code" "opencode" ]);
@@ -102,9 +100,24 @@ in {
     '';
     environment.etc."codex/skills/chrome-devtools-cli".source = devtoolsSkill;
     environment.etc."orca-devbox/AGENTS.md".source = ../assets/AGENTS.md;
-    environment.etc."orca-devbox-lan" = lib.mkIf (cfg.lanSubnet != null) { text = cfg.lanSubnet; };
+    environment.etc."issue.d/50-orca.issue".text = ''
+      Devbox Orca — console root
+        update                         Mettre à jour la devbox
+        tailscale up --qr              Connecter Tailscale
+        su - orca                      Ouvrir la session de travail
+
+      Sous orca
+        codex login --device-auth      Connecter Codex
+        orca-ide pair                  Lien Desktop sur le LAN
+        orca-ide pair --mobile         Lien et QR Mobile sur le LAN
+        orca-ide auth login            Connecter le compte Orca pour Relay
+        orca-ide pair --mobile --relay  Lien et QR Mobile via Relay
+
+      Pour Tailscale, ajouter --address "$(tailscale ip -4)" à la commande pair.
+    '';
     systemd.tmpfiles.rules = [
       "d /home/orca/Code 0700 orca users -"
+      "d /home/orca/.ssh 0700 orca users -"
       "d /home/orca/.codex 0700 orca users -"
       "C /home/orca/.codex/AGENTS.md 0600 orca users - ${../assets/AGENTS.md}"
       "L /opt/google/chrome/chrome - - - - /run/current-system/sw/bin/google-chrome-stable"
@@ -118,6 +131,20 @@ in {
       "d /home/orca/.config/opencode/skills 0700 orca users -"
       "L /home/orca/.config/opencode/skills/chrome-devtools-cli - - - - /etc/codex/skills/chrome-devtools-cli"
     ];
+
+    systemd.user.services.orca-git-key = {
+      description = "Clé SSH personnelle pour Git";
+      wantedBy = [ "default.target" ];
+      unitConfig = {
+        ConditionUser = "orca";
+        ConditionPathExists = [ "!%h/.ssh/id_ed25519" "!%h/.ssh/id_ed25519.pub" ];
+      };
+      serviceConfig = {
+        Type = "oneshot";
+        UMask = "0077";
+        ExecStart = ''${pkgs.openssh}/bin/ssh-keygen -q -t ed25519 -N "" -f %h/.ssh/id_ed25519'';
+      };
+    };
 
     systemd.user.services.orca-serve = {
       description = "Orca Server headless";

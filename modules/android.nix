@@ -6,7 +6,7 @@ let
   buildTools = "37.0.0";
   sdk = (pkgs.androidenv.composeAndroidPackages {
     platformVersions = [ api ];
-    # AGP 9.5 cherche encore 36.0.0 par défaut, même pour les projets API 37.
+    # AGP 9.5 utilise 36.0.0 par défaut pour les projets API 37.
     buildToolsVersions = [ "36.0.0" buildTools ];
     # avdmanager 22 reconnaît la cible android-37.0 lors de la création de l’AVD.
     cmdLineToolsVersion = "22.0";
