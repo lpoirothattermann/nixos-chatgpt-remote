@@ -16,7 +16,8 @@ in {
       default = "off";
       description = "SDK/NDK Android et, en mode emulator, AVD x86_64 avec KVM.";
     };
-    tailscale = lib.mkEnableOption "Tailscale en mode userspace";
+    # Les host.nix produits jusqu’en 0.1.4 contiennent encore ce réglage.
+    tailscale = lib.mkSinkUndeclaredOptions { };
     dockerAccess = lib.mkEnableOption "l’accès de l’utilisateur orca au socket Docker";
     extraAgents = lib.mkOption {
       type = lib.types.listOf (lib.types.enum [ "claude-code" "opencode" ]);
@@ -47,7 +48,7 @@ in {
     };
     programs.nix-ld.enable = true;
     services.openssh.enable = false;
-    services.tailscale = { enable = cfg.tailscale; interfaceName = "userspace-networking"; };
+    services.tailscale = { enable = true; interfaceName = "userspace-networking"; };
     networking.nftables.enable = true;
     networking.firewall = {
       enable = true;

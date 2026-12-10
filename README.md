@@ -7,7 +7,7 @@ Orca Desktop ── LAN privé ou Tailscale ──┐
 Orca Mobile ── LAN, Tailscale ou Relay ──┴── LXC NixOS → Orca Server → Codex et outils
 ```
 
-La version 0.1.4 utilise l’archive Linux autonome d’Orca Server 1.4.301 et Codex CLI 0.175.0. Nix vérifie les archives et `nix-ld` permet de conserver le Node livré par Orca. Desktop gère les projets et les terminaux à distance. Mobile permet notamment de suivre les agents, d’envoyer des entrées au terminal et de consulter les fichiers et les diffs. [Distribution serveur Orca](https://github.com/stablyai/orca/releases/tag/v1.4.301) · [Fonctions mobiles](https://orca.dev/docs/mobile)
+La version 0.1.5 utilise l’archive Linux autonome d’Orca Server 1.4.301 et Codex CLI 0.175.0. Nix vérifie les archives et `nix-ld` permet de conserver le Node livré par Orca. Desktop gère les projets et les terminaux à distance. Mobile permet notamment de suivre les agents, d’envoyer des entrées au terminal et de consulter les fichiers et les diffs. [Distribution serveur Orca](https://github.com/stablyai/orca/releases/tag/v1.4.301) · [Fonctions mobiles](https://orca.dev/docs/mobile)
 
 ## Installer depuis Proxmox
 
@@ -18,10 +18,10 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/lpoirothattermann/nixos-
 ```
 
 1. **Règle le LXC.** L’assistant propose le prochain CTID libre, 8 Gio de RAM, 64 Gio de disque et le stockage disponible. Si le nœud dispose de `/dev/kvm`, il propose aussi l’émulateur Android. Choisis **Non** pour l’omettre ou **SDK seul** pour compiler. En IPv4 statique, les CTID de 100 à 254 proposent `192.168.1.<CTID>/24` et la passerelle `192.168.1.1`. Adapte ces valeurs à ton LAN ou choisis **DHCP**.
-2. **Vérifie le tableau.** Chaque ligne est modifiable, y compris les 4 cœurs proposés, le pont et l’archive NixOS. **Options Orca** regroupe le LAN privé, Tailscale, l’accès des agents au socket Docker, Claude Code et OpenCode. Codex est inclus. Utilise les flèches et **Entrée** pour ouvrir un réglage, **Espace** pour cocher une option et **Tab** pour changer de bouton.
+2. **Vérifie le tableau.** Chaque ligne est modifiable, y compris les 4 cœurs proposés, le pont et l’archive NixOS. Codex et Tailscale sont installés dans chaque LXC. **Options Orca** permet de régler le LAN privé, l’accès des agents au socket Docker, Claude Code et OpenCode. Utilise les flèches et **Entrée** pour ouvrir un réglage, **Espace** pour cocher une option et **Tab** pour changer de bouton.
 3. **Choisis Installer, puis Créer.** **Revenir** rouvre le tableau avec tes réglages. Le terminal affiche les étapes de création, de construction NixOS et de démarrage d’Orca. À la fin, il affiche l’IPv4, la commande de terminal sous `orca` et la clé SSH publique pour Git.
 
-Le lanceur vérifie le SHA-256 de l’assistant avant de le conserver dans `/root/installer-proxmox`. L’assistant installe `whiptail` sur le nœud si nécessaire. Le modèle LXC NixOS 26.11 est lui aussi vérifié, y compris si tu choisis une copie locale sous **Archive**. Pour reproduire exactement cette version, remplace `main` par `0.1.4` dans la commande. [Modèle NixOS utilisé](https://hydra.nixos.org/build/356767104)
+Le lanceur vérifie le SHA-256 de l’assistant avant de le conserver dans `/root/installer-proxmox`. L’assistant installe `whiptail` sur le nœud si nécessaire. Le modèle LXC NixOS 26.11 est lui aussi vérifié, y compris si tu choisis une copie locale sous **Archive**. Pour reproduire exactement cette version, remplace `main` par `0.1.5` dans la commande. [Modèle NixOS utilisé](https://hydra.nixos.org/build/356767104)
 
 Si tu as supprimé le LXC, relance la commande d’installation et choisis le même CTID. Dès que tu confirmes **Créer**, l’assistant vérifie que le CTID est toujours libre et enregistre tes nouveaux réglages. Pour reprendre une installation interrompue avec ses réglages enregistrés, lance `python3 /root/installer-proxmox --resume 102`. Cette commande recrée le LXC s’il a été supprimé.
 
@@ -29,9 +29,9 @@ Pour appairer un appareil, lance `python3 /root/installer-proxmox --pair 102`. R
 
 ## Connecter les comptes et les appareils
 
-L’assistant exécute les commandes dans le LXC sous **orca**. Pour les lancer toi-même, ouvre `pct enter 201` sur Proxmox, puis `/bin/sh -l` et `su - orca`. Le serveur démarre automatiquement, indépendamment de cette console.
+L’assistant gère Tailscale en root dans le LXC et exécute Codex et Orca sous **orca**. Tu peux tout faire depuis le shell Proxmox. Le serveur démarre automatiquement, indépendamment de cette console.
 
-1. **Tailscale, si choisi.** L’assistant propose le lien et le QR natifs. Pour reprendre manuellement, lance `tailscale up --qr` en root **dans le LXC**. `tailscale ip -4` donne l’adresse à annoncer aux clients du même tailnet.
+1. **Connecte Tailscale maintenant ou plus tard.** Son service démarre avec le LXC. À l’appairage, scanne le QR Tailscale ou ouvre le lien. Tu as deux minutes pour autoriser la devbox. **Plus tard** te laisse passer immédiatement au LAN ou à Orca Relay sur mobile. Une fois la devbox connectée, l’assistant propose son IPv4 Tailscale en premier sur Mobile et Desktop. Connecte tes appareils au même réseau Tailscale.
 2. **Codex.** L’assistant lance `codex login --device-auth` et affiche le QR du lien de connexion si `qrencode` peut être installé sur le nœud et si le terminal est assez large. Scanne-le ou ouvre le lien sur ton téléphone, puis saisis le code de Codex. Vérifie avec `codex login status`. Si le code est refusé, active la connexion par code dans les paramètres de sécurité ChatGPT ou auprès de l’administrateur du workspace. Le compte *System default* d’Orca utilise ce login. [Authentification Codex](https://developers.openai.com/codex/auth)
 3. **Mobile en direct.** Lance `orca-ide pair --mobile --address ADRESSE` avec l’IPv4 privée du LXC ou son IPv4 Tailscale. Dans Orca Mobile, choisis **Scan code** pour le QR ou **Paste code** pour le lien. Vérifie l’adresse du serveur, puis confirme avec **Pair**.
 4. **Mobile via Orca Relay.** Lance `orca-ide auth login`, approuve le code dans le navigateur du téléphone, puis lance `orca-ide pair --mobile --relay`. Cette route fonctionne sans VPN. L’autorisation du compte Orca est distincte de celle de ChatGPT.
@@ -64,7 +64,9 @@ chrome-devtools stop
 
 Adapte le numéro de page à la sortie de `list_pages`. Les identifiants de `take_snapshot` permettent de cliquer et de remplir des champs avec `click` et `fill`. Chrome fonctionne sans serveur graphique. [Référence Chrome DevTools CLI](https://github.com/ChromeDevTools/chrome-devtools-mcp/blob/chrome-devtools-mcp-v1.16.0/docs/cli.md)
 
-Pour ouvrir l’application depuis ton téléphone, connecte-le au même tailnet et utilise `http://IP-TAILSCALE:3000`. Pour récupérer un APK ou un rapport, lance par exemple `python3 -m http.server 8000 --bind 127.0.0.1 --directory ./artifacts` et ouvre le port 8000. Arrête le serveur après le transfert.
+**Accès par nom avec MagicDNS.** Après la connexion, l’assistant affiche le nom complet attribué par Tailscale. Depuis un téléphone ou un ordinateur du même réseau Tailscale, ouvre par exemple `http://orca-102.exemple.ts.net:3000` en utilisant le nom affiché. Si MagicDNS est désactivé, un administrateur du réseau peut l’activer dans la console DNS. Le client doit accepter les réglages DNS de Tailscale. L’IPv4 Tailscale reste utilisable directement. [Console DNS](https://login.tailscale.com/admin/dns) · [Guide MagicDNS](https://tailscale.com/docs/features/magicdns)
+
+Pour récupérer un APK ou un rapport, lance par exemple `python3 -m http.server 8000 --bind 127.0.0.1 --directory ./artifacts`, puis ouvre le même nom sur le port 8000. Arrête le serveur après le transfert.
 
 **Réseau.** Le LAN autorise TCP 6768 depuis le préfixe privé choisi. Tailscale utilise le mode userspace, sans périphérique TUN. Une connexion autorisée arrive sur le même port de localhost : configure les *grants* du tailnet pour les appareils et ports voulus, par exemple 6768 et 3000. Une règle de tailnet large permettrait aussi d’atteindre ADB ou un port de débogage Chrome. [Tailscale dans LXC](https://tailscale.com/docs/features/containers/lxc/lxc-unprivileged) · [Trafic entrant en mode userspace](https://tailscale.com/docs/reference/faq/other-vpns#userspace-networking)
 
@@ -93,7 +95,7 @@ Sur les petits conteneurs Android, la devbox propose des limites Gradle dans `~/
 
 | Emplacement | Usage |
 |---|---|
-| `/etc/nixos/host.nix` | Options locales `devbox.android`, `extraAgents`, `dockerAccess`, `tailscale`, `lanSubnet` et modules NixOS personnels. |
+| `/etc/nixos/host.nix` | Options locales `devbox.android`, `extraAgents`, `dockerAccess`, `lanSubnet` et modules NixOS personnels. |
 | `~/.local/share/orca` | Profil privé, projets enregistrés, état des terminaux, identités et appareils appairés. |
 | `~/.codex`, `~/.agents/skills` | Login, configuration et instructions de Codex, Skills personnels. L’exemple initial `~/.codex/AGENTS.md` est modifiable. Les instructions propres à un dépôt vont dans son `AGENTS.md`. |
 | `/etc/codex/skills` | Skill Chrome fourni avec la version de son CLI. Les agents optionnels reçoivent un lien dans leur répertoire de Skills. |

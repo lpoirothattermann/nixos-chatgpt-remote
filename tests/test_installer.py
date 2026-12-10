@@ -10,6 +10,7 @@ import tempfile
 import textwrap
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from ipaddress import IPv4Interface
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -51,7 +52,7 @@ class InstallerTests(unittest.TestCase):
 
         # Parcours sans KVM, puis modification du CTID et d’une IP personnalisée dans le tableau.
         answers = ["", "", "", "", "", "", "", "CTID", "102", "IPv4/CIDR", "192.168.1.77/24",
-                   "CTID", "103", "Installer", "n", "Options Orca", "Tailscale", "Valider", "Installer", "o"]
+                   "CTID", "103", "Installer", "n", "Options Orca", "OpenCode", "Valider", "Installer", "o"]
         configure = wizard["configure"]
         output = io.StringIO()
         with (patch.dict(configure.__globals__, pve=inventory), patch.object(Path, "is_char_device", return_value=False),
@@ -62,8 +63,45 @@ class InstallerTests(unittest.TestCase):
         self.assertIn("192.168.1.102/24", output.getvalue())
         self.assertEqual(config["ctid"], 103)
         self.assertIn("ip=192.168.1.77/24", config["network"])
-        self.assertTrue(config["tailscale"])
+        self.assertNotIn("tailscale", config)
+        self.assertIn("Codex, Tailscale, LAN, OpenCode", output.getvalue())
+        self.assertEqual(config["agents"], ["opencode"])
         self.assertFalse(config["docker"])
+
+    def test_pairing_routes_and_magicdns(self):
+        pair = wizard["pairing"]
+        ip = "100.72.0.19"
+        name = "orca-102-1.exemple.ts.net"
+        lan = IPv4Interface("192.168.1.102/24")
+        for state, dns, use_lan, default in [
+            ("Running", True, True, "tailscale"), ("Running", False, False, "tailscale"),
+            ("NeedsLogin", True, True, "lan"), ("Stopped", False, False, "passer"),
+        ]:
+            with self.subTest(state=state, dns=dns, use_lan=use_lan):
+                # Tailscale peut conserver un nom et une IP même après déconnexion.
+                status = {"BackendState": state, "TailscaleIPs": [ip], "Self": {"DNSName": name + "."},
+                          "CurrentTailnet": {"MagicDNSEnabled": dns}}
+                replies = {"systemctl is-active --quiet tailscaled": Mock(returncode=0),
+                           "cat /etc/orca-devbox-lan": Mock(returncode=0 if use_lan else 1, stdout=str(lan.network)),
+                           "tailscale status --json --peers=false": Mock(returncode=0, stdout=json.dumps(status))}
+                orca = Mock(return_value=Mock(returncode=0))
+                ui = Mock(windows=False)
+                ui.yes.return_value = False
+                ui.menu.side_effect = lambda label, items, selected, **kw: selected
+                output = io.StringIO()
+                with patch.dict(pair.__globals__, address=lambda _: lan, shell=lambda _, cmd: replies[cmd],
+                                as_orca=orca), redirect_stdout(output):
+                    pair(102, ui)
+                direct = (["tailscale"] if state == "Running" else []) + (["lan"] if use_lan else [])
+                self.assertEqual([(list(c.args[1]), c.args[2]) for c in ui.menu.call_args_list],
+                                 [(direct + ["relay", "passer"], default)] +
+                                 ([(direct + ["passer"], default)] if direct else []))
+                self.assertEqual(f"http://{name}:3000" in output.getvalue(), state == "Running" and dns)
+                self.assertEqual("admin/dns" in output.getvalue(), state == "Running" and not dns)
+                paired = [c.args[2:] for c in orca.call_args_list if c.args[1] == "orca-ide"]
+                addr = ip if default == "tailscale" else str(lan.ip)
+                self.assertEqual(paired, [("pair", "--mobile", "--address", addr), ("pair", "--address", addr)]
+                                 if direct else [])
 
     def test_bootstrap_pins_this_release_and_installer(self):
         launcher = (ROOT / "install.sh").read_text().splitlines()

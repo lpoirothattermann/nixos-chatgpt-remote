@@ -19,7 +19,7 @@ from contextlib import contextmanager
 from ipaddress import IPv4Address, IPv4Interface, IPv4Network
 from pathlib import Path
 
-RELEASE = "0.1.4"
+RELEASE = "0.1.5"
 SOURCE = f"github:lpoirothattermann/nixos-orca-devbox/{RELEASE}"
 HYDRA = 356767104
 TEMPLATE_SHA256 = "f0df3387d8fa6fa88d9fa3f1bf86848ada2e108c3a8f2db191436deb5aa92183"
@@ -248,7 +248,6 @@ def configure(source, ui):
     }
     options = {
         "LAN": "Accès à Orca depuis le sous-réseau privé",
-        "Tailscale": "Accès distant à Orca et aux applications",
         "Docker": "Socket Docker pour les agents (équivalent à root dans le LXC)",
         "Claude Code": "Agent supplémentaire", "OpenCode": "Agent supplémentaire",
     }
@@ -270,7 +269,7 @@ def configure(source, ui):
     def edit(field):
         nonlocal enabled
         if field == "Options Orca":
-            result = ui.checklist("Codex est inclus. Espace coche une option, Entrée valide.", options, enabled)
+            result = ui.checklist("Codex et Tailscale sont inclus. Espace coche une option, Entrée valide.", options, enabled)
             if result is not None:
                 enabled = result
             return result is not None
@@ -298,7 +297,7 @@ def configure(source, ui):
         archive = Path(settings["Archive"])
         rows["Archive"] = ("Télécharger depuis Hydra (NixOS)" if archive == DEFAULT_ARCHIVE and not archive.exists()
                            else archive.name)
-        rows["Options Orca"] = ", ".join(["Codex", *(key for key in options if key in enabled)])
+        rows["Options Orca"] = ", ".join(["Codex", "Tailscale", *(key for key in options if key in enabled)])
         rows["Installer"] = "Créer et démarrer le conteneur"
         field = ui.menu(f"Nœud {node} · Sélectionne un réglage ou « Installer ».", rows, "Installer")
         if field is None:
@@ -332,7 +331,7 @@ def configure(source, ui):
         if ui.yes(summary, default=True, accept="Créer", decline="Revenir"):
             return dict(ctid=ctid, storage=settings["Stockage"], android=ANDROID_MODES[settings["Android"]],
                         cores=int(settings["Cœurs"]), memory=int(settings["RAM (Mio)"]), disk=int(settings["Disque (Gio)"]),
-                        network=network, lan="LAN" in enabled, tailscale="Tailscale" in enabled, docker="Docker" in enabled,
+                        network=network, lan="LAN" in enabled, docker="Docker" in enabled,
                         agents=[pkg for name, pkg in (("Claude Code", "claude-code"), ("OpenCode", "opencode")) if name in enabled],
                         archive=str(archive), source=source, marker=f"nixos-orca-devbox {uuid.uuid4()}")
 
@@ -432,10 +431,11 @@ def provision(s):
 }}
 ''')
     agent_list = " ".join(json.dumps(a) for a in s["agents"])
+    # Une reprise peut encore viser une release où Tailscale était facultatif.
+    saved_tailscale = f'\n    tailscale = {json.dumps(s["tailscale"])};' if "tailscale" in s else ""
     write_once(ctid, "host.nix", f'''{{
   devbox = {{
-    android = {json.dumps(s["android"])};
-    tailscale = {json.dumps(s["tailscale"])};
+    android = {json.dumps(s["android"])};{saved_tailscale}
     dockerAccess = {json.dumps(s["docker"])};
     extraAgents = [ {agent_list} ];
     lanSubnet = {json.dumps(subnet)};
@@ -511,9 +511,42 @@ def codex_login(ctid):
                 login.terminate()
 
 
+def tailscale_status(ctid):
+    status = shell(ctid, "tailscale status --json --peers=false")
+    return json.loads(status.stdout) if status.returncode == 0 and status.stdout.strip() else {}
+
+
 def pairing(ctid, ui):
     as_orca(ctid, "systemctl", "--user", "is-active", "--quiet", "orca-serve", check=True)
     addresses = {}
+    tailscale = shell(ctid, "systemctl is-active --quiet tailscaled").returncode == 0
+    total = 4 if tailscale else 3
+    if tailscale:
+        status = tailscale_status(ctid)
+        if status.get("BackendState") == "Running":
+            print(f"[1/{total}] Tailscale · déjà connecté")
+        elif ui.yes("Connecter cette devbox à ton réseau Tailscale ?", True, decline="Plus tard"):
+            try:
+                with step(f"1/{total}", "Connexion à Tailscale", "Tailscale connecté"):
+                    action("Scanne le QR code Tailscale ou ouvre le lien sur ton téléphone.")
+                    shell(ctid, "tailscale up --qr --timeout=2m", check=True, interactive=True)
+            except subprocess.CalledProcessError:
+                print(f"  Reprendre Tailscale   pct exec {ctid} -- /bin/sh -lc 'tailscale up --qr'")
+            status = tailscale_status(ctid)
+        else:
+            print(f"[1/{total}] Tailscale · connexion reportée")
+
+        if status.get("BackendState") == "Running":
+            ips = status.get("TailscaleIPs") or []
+            if ipv4 := next((ip for ip in ips if ":" not in ip), None):
+                addresses["tailscale"] = str(IPv4Address(ipv4))
+            tailnet = status.get("CurrentTailnet") or {}
+            name = ((status.get("Self") or {}).get("DNSName") or "").rstrip(".")
+            if tailnet.get("MagicDNSEnabled") and name:
+                print(f"  Nom MagicDNS   {name}\n  Application sur le port 3000   http://{name}:3000")
+            elif tailnet.get("MagicDNSEnabled") is False:
+                print("  MagicDNS est désactivé sur ce réseau. Active-le dans https://login.tailscale.com/admin/dns")
+
     lan = address(ctid)
     lan_config = shell(ctid, "cat /etc/orca-devbox-lan")
     if lan and lan_config.returncode == 0:
@@ -521,27 +554,6 @@ def pairing(ctid, ui):
             addresses["lan"] = str(lan.ip)
         else:
             print("Le préfixe du LAN a changé. Actualise devbox.lanSubnet dans /etc/nixos/host.nix.")
-    tailscale = shell(ctid, "systemctl is-active --quiet tailscaled").returncode == 0
-    total = 4 if tailscale else 3
-    if tailscale:
-        def tail_addresses():
-            status = shell(ctid, "tailscale status --json")
-            data = json.loads(status.stdout) if status.stdout.strip() else {}
-            return data.get("TailscaleIPs", []) if data.get("BackendState") == "Running" else []
-
-        ips = tail_addresses()
-        if not ips and ui.yes("Connecter Tailscale ?", True):
-            try:
-                with step(f"1/{total}", "Connexion à Tailscale", "Tailscale connecté"):
-                    action("Scanne le QR code Tailscale ou ouvre le lien sur ton téléphone.")
-                    shell(ctid, "tailscale up --qr --timeout=2m", check=True, interactive=True)
-                    ips = tail_addresses()
-            except subprocess.CalledProcessError:
-                print(f"  Reprendre Tailscale   pct exec {ctid} -- /bin/sh -lc 'tailscale up --qr'")
-        else:
-            print(f"[1/{total}] Tailscale · {'déjà connecté' if ips else 'reporté'}")
-        if ipv4 := next((ip for ip in ips if ":" not in ip), None):
-            addresses["tailscale"] = str(IPv4Address(ipv4))
 
     position = f"{total - 2}/{total}"
     connected = as_orca(ctid, "codex", "login", "status").returncode == 0
@@ -552,7 +564,7 @@ def pairing(ctid, ui):
         print(f"[{position}] Codex · {'déjà connecté' if connected else 'reporté'}")
     routes = {route: f"{'Réseau local' if route == 'lan' else 'Tailscale'} ({ip})" for route, ip in addresses.items()}
     mobile = ui.menu("Appairer Orca Mobile", {**routes, "relay": "Orca Relay", "passer": "Passer cette étape"},
-                     next(iter(routes), "relay"), hide_tags=True)
+                     next(iter(routes), "passer"), hide_tags=True)
     if mobile and mobile != "passer":
         with step(f"{total - 1}/{total}", "Appairage Orca Mobile", "Code d’appairage affiché"):
             action("Dans Orca Mobile, choisis Scan code ou Paste code, puis confirme avec Pair.")
