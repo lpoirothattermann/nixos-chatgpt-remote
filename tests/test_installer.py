@@ -1,8 +1,13 @@
 import hashlib
 import io
 import json
+import os
+import pty
 import runpy
+import subprocess
+import sys
 import tempfile
+import textwrap
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -15,6 +20,26 @@ wizard = runpy.run_path(str(INSTALLER))
 
 
 class InstallerTests(unittest.TestCase):
+    def test_guest_streams_from_an_interactive_terminal(self):
+        probe = textwrap.dedent(r"""
+            import runpy
+            import sys
+            run = runpy.run_path(sys.argv[1])["run_guest"]
+            command = ["sh", "-ec", "test ! -t 0; test ! -t 1; test ! -t 2; cat; echo diagnostic >&2"]
+            for content in (None, "", "configuration\n"):
+                result = run(command, input=content, check=True)
+                assert result.stdout == (content or "")
+                assert result.stderr == "diagnostic\n"
+            run(["sh", "-ec", "test -t 0; test -t 1; test -t 2"], interactive=True, check=True)
+        """)
+        master, slave = pty.openpty()
+        try:
+            subprocess.run([sys.executable, "-c", probe, str(INSTALLER)], stdin=slave, stdout=slave,
+                           stderr=slave, check=True, timeout=10)
+        finally:
+            os.close(slave)
+            os.close(master)
+
     def test_edit_review_without_losing_choices(self):
         def inventory(path, *args):
             if path.endswith("/network"):

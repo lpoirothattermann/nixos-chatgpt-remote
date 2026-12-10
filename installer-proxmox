@@ -19,7 +19,7 @@ from contextlib import contextmanager
 from ipaddress import IPv4Address, IPv4Interface, IPv4Network
 from pathlib import Path
 
-RELEASE = "0.1.3"
+RELEASE = "0.1.4"
 SOURCE = f"github:lpoirothattermann/nixos-orca-devbox/{RELEASE}"
 HYDRA = 356767104
 TEMPLATE_SHA256 = "f0df3387d8fa6fa88d9fa3f1bf86848ada2e108c3a8f2db191436deb5aa92183"
@@ -39,8 +39,21 @@ def shell_command(ctid, script, *args):
     return ["pct", "exec", str(ctid), "--", "/bin/sh", "-lc", script, "sh", *args]
 
 
+def run_guest(command, *, input=None, check=False, interactive=False):
+    if interactive:
+        return subprocess.run(command, check=check, text=True)
+    # lxc-attach alloue un pseudo-terminal dès qu’un des trois flux est un terminal.
+    # Une commande automatique peut alors être interrompue par SIGHUP (code 129).
+    result = subprocess.run(command, stdin=subprocess.DEVNULL if input is None else None,
+                            input=input, capture_output=True, text=True)
+    if check and result.returncode:
+        message = f"Échec de pct exec dans le LXC {command[2]} (code {result.returncode})."
+        raise RuntimeError(f"{message}\n{result.stderr}".rstrip())
+    return result
+
+
 def shell(ctid, script, *args, **kwargs):
-    return subprocess.run(shell_command(ctid, script, *args), text=True, **kwargs)
+    return run_guest(shell_command(ctid, script, *args), **kwargs)
 
 
 def orca_command(ctid, *args):
@@ -49,7 +62,7 @@ def orca_command(ctid, *args):
 
 
 def as_orca(ctid, *args, **kwargs):
-    return subprocess.run(orca_command(ctid, *args), text=True, **kwargs)
+    return run_guest(orca_command(ctid, *args), **kwargs)
 
 
 def supports_color(stream):
@@ -353,7 +366,7 @@ def template(archive):
 
 
 def address(ctid):
-    result = shell(ctid, "ip -j -4 addr show dev eth0", capture_output=True)
+    result = shell(ctid, "ip -j -4 addr show dev eth0")
     if result.returncode == 0:
         for link in json.loads(result.stdout):
             for addr in link["addr_info"]:
@@ -394,8 +407,7 @@ def provision(s):
     ctid = s["ctid"]
     deadline = time.monotonic() + 150
     while True:
-        ready = shell(ctid, "test -S /run/systemd/private && command -v ip >/dev/null",
-                      capture_output=True)
+        ready = shell(ctid, "test -S /run/systemd/private && command -v ip >/dev/null")
         interface = address(ctid) if ready.returncode == 0 else None
         if interface:
             break
@@ -460,7 +472,7 @@ def show_access(ctid, ip):
             ssh-keygen -q -t ed25519 -N "" -f .ssh/id_ed25519 </dev/null
         fi
         cat .ssh/id_ed25519.pub
-    ''', capture_output=True)
+    ''')
     key = result.stdout.strip()
     if result.returncode == 0 and key.isprintable() and re.fullmatch(r"ssh-ed25519 [A-Za-z0-9+/]{68}(?: .*)?", key):
         print(f"  Clé SSH publique pour Git\n  {key}")
@@ -477,12 +489,9 @@ def codex_login(ctid):
         except (OSError, RuntimeError):
             qr_enabled = False
     action("Ouvre le lien de Codex sur ton téléphone puis saisis son code de connexion.")
-    if not qr_enabled:
-        as_orca(ctid, "codex", "login", "--device-auth", check=True)
-        return
     strip_ansi = re.compile(r"\x1b\[[0-9;]*m")
     command = orca_command(ctid, "codex", "login", "--device-auth")
-    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+    with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                           text=True, errors="replace") as login:
         try:
             for line in login.stdout:
@@ -506,7 +515,7 @@ def pairing(ctid, ui):
     as_orca(ctid, "systemctl", "--user", "is-active", "--quiet", "orca-serve", check=True)
     addresses = {}
     lan = address(ctid)
-    lan_config = shell(ctid, "cat /etc/orca-devbox-lan", capture_output=True)
+    lan_config = shell(ctid, "cat /etc/orca-devbox-lan")
     if lan and lan_config.returncode == 0:
         if lan.ip in IPv4Network(lan_config.stdout.strip()):
             addresses["lan"] = str(lan.ip)
@@ -516,7 +525,7 @@ def pairing(ctid, ui):
     total = 4 if tailscale else 3
     if tailscale:
         def tail_addresses():
-            status = shell(ctid, "tailscale status --json", capture_output=True)
+            status = shell(ctid, "tailscale status --json")
             data = json.loads(status.stdout) if status.stdout.strip() else {}
             return data.get("TailscaleIPs", []) if data.get("BackendState") == "Running" else []
 
@@ -525,7 +534,7 @@ def pairing(ctid, ui):
             try:
                 with step(f"1/{total}", "Connexion à Tailscale", "Tailscale connecté"):
                     action("Scanne le QR code Tailscale ou ouvre le lien sur ton téléphone.")
-                    shell(ctid, "tailscale up --qr --timeout=2m", check=True)
+                    shell(ctid, "tailscale up --qr --timeout=2m", check=True, interactive=True)
                     ips = tail_addresses()
             except subprocess.CalledProcessError:
                 print(f"  Reprendre Tailscale   pct exec {ctid} -- /bin/sh -lc 'tailscale up --qr'")
@@ -535,7 +544,7 @@ def pairing(ctid, ui):
             addresses["tailscale"] = str(IPv4Address(ipv4))
 
     position = f"{total - 2}/{total}"
-    connected = as_orca(ctid, "codex", "login", "status", capture_output=True).returncode == 0
+    connected = as_orca(ctid, "codex", "login", "status").returncode == 0
     if not connected and ui.yes("Connecter Codex à ChatGPT ?", True):
         with step(position, "Connexion de Codex à ChatGPT", "Codex connecté"):
             codex_login(ctid)
@@ -548,11 +557,11 @@ def pairing(ctid, ui):
         with step(f"{total - 1}/{total}", "Appairage Orca Mobile", "Code d’appairage affiché"):
             action("Dans Orca Mobile, choisis Scan code ou Paste code, puis confirme avec Pair.")
             if mobile == "relay":
-                if as_orca(ctid, "orca-ide", "auth", "status", capture_output=True).returncode:
-                    as_orca(ctid, "orca-ide", "auth", "login", check=True)
-                as_orca(ctid, "orca-ide", "pair", "--mobile", "--relay", check=True)
+                if as_orca(ctid, "orca-ide", "auth", "status").returncode:
+                    as_orca(ctid, "orca-ide", "auth", "login", check=True, interactive=True)
+                as_orca(ctid, "orca-ide", "pair", "--mobile", "--relay", check=True, interactive=True)
             else:
-                as_orca(ctid, "orca-ide", "pair", "--mobile", "--address", addresses[mobile], check=True)
+                as_orca(ctid, "orca-ide", "pair", "--mobile", "--address", addresses[mobile], check=True, interactive=True)
         if ui.windows and routes:
             input("Une fois le code scanné ou le lien copié, appuie sur Entrée pour continuer. ")
     else:
@@ -563,7 +572,7 @@ def pairing(ctid, ui):
         if desktop and desktop != "passer":
             with step(f"{total}/{total}", "Appairage Orca Desktop", "Lien d’accès affiché"):
                 action("Dans Settings → Remote Orca Servers → Add server, choisis Paste access link.")
-                as_orca(ctid, "orca-ide", "pair", "--address", addresses[desktop], check=True)
+                as_orca(ctid, "orca-ide", "pair", "--address", addresses[desktop], check=True, interactive=True)
         else:
             print(f"[{total}/{total}] Orca Desktop · reporté")
     else:
@@ -586,10 +595,10 @@ def android_existing(ctid, ui):
     config = pve(f"/nodes/{node}/lxc/{ctid}/config")
     if (config.get("ostype") != "nixos" or str(config.get("unprivileged", 0)) != "1" or
             as_orca(ctid, "sh", "-ec", 'test "$(id -u)" = 1000 && command -v orca-ide >/dev/null && '
-                    'systemctl --user cat orca-serve.service >/dev/null', capture_output=True).returncode):
+                    'systemctl --user cat orca-serve.service >/dev/null').returncode):
         raise SystemExit(f"Le LXC {ctid} doit être une devbox Orca NixOS non privilégiée et démarrée sur ce nœud.")
 
-    result = shell(ctid, "test ! -L /etc/nixos/host.nix && cat /etc/nixos/host.nix", capture_output=True)
+    result = shell(ctid, "test ! -L /etc/nixos/host.nix && cat /etc/nixos/host.nix")
     if result.returncode:
         raise SystemExit("Vérifie /etc/nixos/host.nix. Pour une configuration gérée ailleurs, règle devbox.android "
                          "dans ta configuration puis applique le flake.")
@@ -618,7 +627,7 @@ def android_existing(ctid, ui):
     summary = f"Profil {name} pour le LXC {ctid}."
     if mode == "emulator":
         cmd += " && command -v android-emulator >/dev/null && test -c /dev/kvm && : <> /dev/kvm"
-        usable = as_orca(ctid, "sh", "-c", "test -c /dev/kvm && : <> /dev/kvm", capture_output=True)
+        usable = as_orca(ctid, "sh", "-c", "test -c /dev/kvm && : <> /dev/kvm")
         if usable.returncode != 0:
             devices = {k: v for k, v in config.items() if re.fullmatch(r"dev\d+", k)}
             slot = next((k for k, v in devices.items() if {"/dev/kvm", "path=/dev/kvm"} & set(v.split(","))), None)
@@ -632,8 +641,7 @@ def android_existing(ctid, ui):
             if int(config.get(resource, 0)) < minimum:
                 changes.extend([f"--{resource}", str(minimum)])
                 summary += f"\n{'RAM' if resource == 'memory' else 'Swap'} portée à {minimum} Mio."
-    if (current == mode and not changes and
-            as_orca(ctid, "sh", "-c", cmd, capture_output=True).returncode == 0):
+    if current == mode and not changes and as_orca(ctid, "sh", "-c", cmd).returncode == 0:
         print(f"Le profil {name} est déjà prêt dans le LXC {ctid}.")
         return
     summary += (f"\n\nLe LXC redémarrera. Termine d’abord tes sessions en cours.\n"
@@ -659,7 +667,7 @@ def android_existing(ctid, ui):
         quiet(["pct", "start", str(ctid)])
     with step("3/3", "Vérification des outils Android", "Profil Android prêt"):
         deadline = time.monotonic() + 150
-        while as_orca(ctid, "systemctl", "--user", "is-active", "--quiet", "orca-serve", capture_output=True).returncode:
+        while as_orca(ctid, "systemctl", "--user", "is-active", "--quiet", "orca-serve").returncode:
             if time.monotonic() >= deadline:
                 raise SystemExit(f"Vérifie le démarrage du LXC {ctid} avec pct console {ctid}.")
             time.sleep(1)

@@ -7,7 +7,7 @@ Orca Desktop ── LAN privé ou Tailscale ──┐
 Orca Mobile ── LAN, Tailscale ou Relay ──┴── LXC NixOS → Orca Server → Codex et outils
 ```
 
-La version 0.1.3 utilise l’archive Linux autonome d’Orca Server 1.4.301 et Codex CLI 0.175.0. Nix vérifie les archives et `nix-ld` permet de conserver le Node livré par Orca. Desktop gère les projets et les terminaux à distance. Mobile permet notamment de suivre les agents, d’envoyer des entrées au terminal et de consulter les fichiers et les diffs. [Distribution serveur Orca](https://github.com/stablyai/orca/releases/tag/v1.4.301) · [Fonctions mobiles](https://orca.dev/docs/mobile)
+La version 0.1.4 utilise l’archive Linux autonome d’Orca Server 1.4.301 et Codex CLI 0.175.0. Nix vérifie les archives et `nix-ld` permet de conserver le Node livré par Orca. Desktop gère les projets et les terminaux à distance. Mobile permet notamment de suivre les agents, d’envoyer des entrées au terminal et de consulter les fichiers et les diffs. [Distribution serveur Orca](https://github.com/stablyai/orca/releases/tag/v1.4.301) · [Fonctions mobiles](https://orca.dev/docs/mobile)
 
 ## Installer depuis Proxmox
 
@@ -21,7 +21,7 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/lpoirothattermann/nixos-
 2. **Vérifie le tableau.** Chaque ligne est modifiable, y compris les 4 cœurs proposés, le pont et l’archive NixOS. **Options Orca** regroupe le LAN privé, Tailscale, l’accès des agents au socket Docker, Claude Code et OpenCode. Codex est inclus. Utilise les flèches et **Entrée** pour ouvrir un réglage, **Espace** pour cocher une option et **Tab** pour changer de bouton.
 3. **Choisis Installer, puis Créer.** **Revenir** rouvre le tableau avec tes réglages. Le terminal affiche les étapes de création, de construction NixOS et de démarrage d’Orca. À la fin, il affiche l’IPv4, la commande de terminal sous `orca` et la clé SSH publique pour Git.
 
-Le lanceur vérifie le SHA-256 de l’assistant avant de le conserver dans `/root/installer-proxmox`. L’assistant installe `whiptail` sur le nœud si nécessaire. Le modèle LXC NixOS 26.11 est lui aussi vérifié, y compris si tu choisis une copie locale sous **Archive**. Pour reproduire exactement cette version, remplace `main` par `0.1.3` dans la commande. [Modèle NixOS utilisé](https://hydra.nixos.org/build/356767104)
+Le lanceur vérifie le SHA-256 de l’assistant avant de le conserver dans `/root/installer-proxmox`. L’assistant installe `whiptail` sur le nœud si nécessaire. Le modèle LXC NixOS 26.11 est lui aussi vérifié, y compris si tu choisis une copie locale sous **Archive**. Pour reproduire exactement cette version, remplace `main` par `0.1.4` dans la commande. [Modèle NixOS utilisé](https://hydra.nixos.org/build/356767104)
 
 Si tu as supprimé le LXC, relance la commande d’installation et choisis le même CTID. Dès que tu confirmes **Créer**, l’assistant vérifie que le CTID est toujours libre et enregistre tes nouveaux réglages. Pour reprendre une installation interrompue avec ses réglages enregistrés, lance `python3 /root/installer-proxmox --resume 102`. Cette commande recrée le LXC s’il a été supprimé.
 
@@ -123,6 +123,7 @@ Une modification de `host.nix` seule se déploie avec la dernière commande. Pou
 | Symptôme | Vérification |
 |---|---|
 | Installation interrompue | Relance `--resume CTID` sur le nœud d’origine. Vérifie le stockage, l’IPv4 du LXC, le DNS et les diagnostics Nix affichés. |
+| Étape 2 interrompue avec `pct exec` et le code 129 | Ajoute `-- --resume 102` à la commande d’installation en haut de ce README, en adaptant le CTID. Elle télécharge l’assistant corrigé et reprend dans le LXC existant avec les réglages enregistrés. [Signalement Proxmox](https://bugzilla.proxmox.com/show_bug.cgi?id=8380) |
 | « Une création est en attente » après avoir supprimé le LXC | Une ancienne version a conservé les réglages sur le nœud. Relance la commande d’installation en haut de ce README, choisis le CTID libre et confirme **Créer**. |
 | Serveur déconnecté | Sous `orca`, exporte `XDG_RUNTIME_DIR=/run/user/1000`, puis lance `systemctl --user status orca-serve`, `journalctl --user -u orca-serve -b` et `orca-ide status --json`. Après correction, utilise `systemctl --user restart orca-serve`. |
 | `.orcad-stop-request` et `EROFS` au démarrage | Orca 1.4.301 sonde son dossier d’installation en lecture seule et peut journaliser ce message une fois. Le service accepte `systemctl --user stop orca-serve` et `systemctl --user restart orca-serve`. |
