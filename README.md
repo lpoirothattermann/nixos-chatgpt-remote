@@ -7,7 +7,7 @@ Orca Desktop ── LAN privé ou Tailscale ──┐
 Orca Mobile ── LAN, Tailscale ou Relay ──┴── LXC NixOS → Orca Server → Codex et outils
 ```
 
-La version 0.1.6 utilise l’archive Linux autonome d’Orca Server 1.4.301 et Codex CLI 0.175.0. Nix vérifie les archives et `nix-ld` permet de conserver le Node livré par Orca. Desktop gère les projets et les terminaux à distance. Mobile permet notamment de suivre les agents, d’envoyer des entrées au terminal et de consulter les fichiers et les diffs. [Distribution serveur Orca](https://github.com/stablyai/orca/releases/tag/v1.4.301) · [Fonctions mobiles](https://orca.dev/docs/mobile)
+La version 0.1.7 utilise l’archive Linux autonome d’Orca Server 1.4.301 et Codex CLI 0.175.0. Nix vérifie les archives et `nix-ld` permet de conserver le Node livré par Orca. Desktop gère les projets et les terminaux à distance. Mobile permet notamment de suivre les agents, d’envoyer des entrées au terminal et de consulter les fichiers et les diffs. [Distribution serveur Orca](https://github.com/stablyai/orca/releases/tag/v1.4.301) · [Fonctions mobiles](https://orca.dev/docs/mobile)
 
 ## Installer depuis Proxmox
 
@@ -21,11 +21,17 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/lpoirothattermann/nixos-
 2. **Vérifie le tableau.** Chaque ligne est modifiable, y compris les 4 cœurs proposés, le pont et l’archive NixOS. Codex et Tailscale sont installés dans chaque LXC. **Options Orca** permet de régler le LAN privé, l’accès des agents au socket Docker, Claude Code et OpenCode. Utilise les flèches et **Entrée** pour ouvrir un réglage, **Espace** pour cocher une option et **Tab** pour changer de bouton.
 3. **Choisis Installer, puis Créer.** **Revenir** rouvre le tableau avec tes réglages. Le terminal affiche les étapes de création, de construction NixOS et de démarrage d’Orca. À la fin, il affiche l’IPv4, la commande de terminal sous `orca` et la clé SSH publique pour Git.
 
-Le lanceur vérifie le SHA-256 de l’assistant avant de le conserver dans `/root/installer-proxmox`. L’assistant installe `whiptail` sur le nœud si nécessaire. Le modèle LXC NixOS 26.11 est lui aussi vérifié, y compris si tu choisis une copie locale sous **Archive**. Pour reproduire exactement cette version, remplace `main` par `0.1.6` dans la commande. [Modèle NixOS utilisé](https://hydra.nixos.org/build/356767104)
+Le lanceur vérifie le SHA-256 de l’assistant avant de le conserver dans `/root/installer-proxmox`. L’assistant installe `whiptail` sur le nœud si nécessaire. Le modèle LXC NixOS 26.11 est lui aussi vérifié, y compris si tu choisis une copie locale sous **Archive**. Pour reproduire exactement cette version, remplace `main` par `0.1.7` dans la commande. [Modèle NixOS utilisé](https://hydra.nixos.org/build/356767104)
 
 Si tu as supprimé le LXC, relance la commande d’installation et choisis le même CTID. Dès que tu confirmes **Créer**, l’assistant vérifie que le CTID est toujours libre et enregistre tes nouveaux réglages. Pour reprendre une installation interrompue avec ses réglages enregistrés, lance `python3 /root/installer-proxmox --resume 102`. Cette commande recrée le LXC s’il a été supprimé.
 
-Pour appairer un appareil, lance `python3 /root/installer-proxmox --pair 102`. Remplace `102` par ton CTID. L’option `--text` donne accès aux mêmes réglages sous forme de liste numérotée.
+Pour appairer un appareil à une devbox existante, lance cette commande sur Proxmox en remplaçant `102` par ton CTID. Elle télécharge l’assistant à jour et ouvre l’appairage.
+
+```sh
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/lpoirothattermann/nixos-orca-devbox/main/install.sh)" -- --pair 102
+```
+
+Ensuite, `python3 /root/installer-proxmox --pair 102` rouvre le même assistant. L’option `--text` affiche les choix sous forme de liste numérotée.
 
 ## Connecter les comptes et les appareils
 
@@ -33,11 +39,10 @@ L’assistant gère Tailscale en root dans le LXC et exécute Codex et Orca sous
 
 1. **Connecte Tailscale maintenant ou plus tard.** Son service démarre avec le LXC. À l’appairage, scanne le QR Tailscale ou ouvre le lien. Tu as deux minutes pour autoriser la devbox. **Plus tard** te laisse passer immédiatement au LAN ou à Orca Relay sur mobile. Une fois la devbox connectée, l’assistant propose son IPv4 Tailscale en premier sur Mobile et Desktop. Connecte tes appareils au même réseau Tailscale.
 2. **Codex.** L’assistant lance `codex login --device-auth` et affiche le QR du lien de connexion si `qrencode` peut être installé sur le nœud et si le terminal est assez large. Scanne-le ou ouvre le lien sur ton téléphone, puis saisis le code de Codex. Vérifie avec `codex login status`. Si le code est refusé, active la connexion par code dans les paramètres de sécurité ChatGPT ou auprès de l’administrateur du workspace. Le compte *System default* d’Orca utilise ce login. [Authentification Codex](https://developers.openai.com/codex/auth)
-3. **Mobile en direct.** Lance `orca-ide pair --mobile --address ADRESSE` avec l’IPv4 privée du LXC ou son IPv4 Tailscale. Dans Orca Mobile, choisis **Scan code** pour le QR ou **Paste code** pour le lien. Vérifie l’adresse du serveur, puis confirme avec **Pair**.
-4. **Mobile via Orca Relay.** Lance `orca-ide auth login`, approuve le code dans le navigateur du téléphone, puis lance `orca-ide pair --mobile --relay`. Cette route fonctionne sans VPN. L’autorisation du compte Orca est distincte de celle de ChatGPT.
-5. **Desktop.** Lance `orca-ide pair --address ADRESSE`. Dans **Settings → Remote Orca Servers → Add server → Paste access link**, colle le lien et enregistre le serveur. Sélectionne-le ensuite comme hôte du projet. Sur la version livrée, Desktop utilise le LAN ou le tailnet. [Serveurs distants](https://orca.dev/docs/remote-servers) · [Orca Mobile](https://orca.dev/docs/mobile)
+3. **Ordinateur.** Choisis **Orca Desktop · Tailscale** ou **Orca Desktop · LAN**. L’assistant lance `orca-ide pair --address ADRESSE`. Dans **Settings → Remote Orca Servers → Add server → Paste access link**, colle le lien `orca://…` affiché, puis enregistre le serveur. [Serveurs distants](https://orca.dev/docs/remote-servers)
+4. **Téléphone.** Choisis **Orca Mobile · Tailscale** ou **Orca Mobile · LAN**. L’assistant lance `orca-ide pair --mobile --address ADRESSE`. Dans Orca Mobile, utilise **Scan code** ou **Paste code**, vérifie l’adresse puis confirme avec **Pair**. Pour **Orca Mobile · Orca Relay**, l’assistant propose la connexion au compte Orca si nécessaire, puis lance `orca-ide pair --mobile --relay`. [Orca Mobile](https://orca.dev/docs/mobile)
 
-Pour un nouvel appareil, relance l’appairage sous `orca`. Liste les autorisations avec `orca-ide pair devices`, puis utilise `orca-ide pair revoke ID` pour retirer un accès. Un lien d’appairage donne accès à la devbox. Conserve-le dans le terminal privé de l’administrateur. La fermeture d’un client laisse les tâches en cours sur le serveur. Un redémarrage du LXC arrête les processus Linux et conserve les dépôts, le profil Orca et les appairages sur disque.
+Orca attribue des droits différents aux liens Desktop et Mobile. Pour connecter les deux appareils, réponds **o** à « Générer un lien pour un autre appareil ? » et sélectionne l’autre client. Chaque appareil garde son autorisation. Sous `orca`, liste les autorisations avec `orca-ide pair devices` et utilise `orca-ide pair revoke ID` pour retirer un accès. Garde les liens dans le terminal privé de l’administrateur. La fermeture d’un client laisse les tâches en cours sur le serveur. Un redémarrage du LXC arrête les processus Linux et conserve les dépôts, le profil Orca et les appairages sur disque.
 
 ## Travailler dans la devbox
 
@@ -131,6 +136,7 @@ Une modification de `host.nix` seule se déploie avec la dernière commande. Pou
 | Serveur déconnecté | Sous `orca`, exporte `XDG_RUNTIME_DIR=/run/user/1000`, puis lance `systemctl --user status orca-serve`, `journalctl --user -u orca-serve -b` et `orca-ide status --json`. Après correction, utilise `systemctl --user restart orca-serve`. |
 | `.orcad-stop-request` et `EROFS` au démarrage | Orca 1.4.301 sonde son dossier d’installation en lecture seule et peut journaliser ce message une fois. Le service accepte `systemctl --user stop orca-serve` et `systemctl --user restart orca-serve`. |
 | Appairage impossible | Vérifie l’adresse annoncée, le préfixe dans `host.nix` et les grants Tailscale. Relay nécessite la connexion Orca du LXC. En cas d’incompatibilité de protocole, vérifie les versions des deux côtés. |
+| Desktop affiche « This link grants mobile-only access » | Le lien collé provient d’un appairage Mobile. Relance la commande `--pair` ci-dessus et choisis **Orca Desktop · Tailscale** ou **Orca Desktop · LAN** pour obtenir le lien ordinateur. |
 | Agent absent ou en attente | Lance `orca-ide agent installed` et `codex login status` comme `orca`. Une demande d’approbation se traite dans la session de l’agent. |
 | Émulateur arrêté | Lance `emulator -accel-check` et `adb devices`. Vérifie le périphérique KVM dans `pct config CTID`, puis la RAM et le swap alloués. |
 

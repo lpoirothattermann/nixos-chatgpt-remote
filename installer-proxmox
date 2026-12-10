@@ -20,7 +20,7 @@ from contextlib import ExitStack, contextmanager
 from ipaddress import IPv4Address, IPv4Interface, IPv4Network
 from pathlib import Path
 
-RELEASE = "0.1.6"
+RELEASE = "0.1.7"
 SOURCE = f"github:lpoirothattermann/nixos-orca-devbox/{RELEASE}"
 HYDRA = 356767104
 TEMPLATE_SHA256 = "f0df3387d8fa6fa88d9fa3f1bf86848ada2e108c3a8f2db191436deb5aa92183"
@@ -140,11 +140,10 @@ class Prompts:
         value = input(f"{label} [{default}] ").strip()
         return None if value == ":retour" else value or default
 
-    def menu(self, label, items, selected, *, hide_tags=False):
+    def menu(self, label, items, selected):
         if self.windows:
             entries = [part for row in items.items() for part in row]
-            flags = ["--notags"] if hide_tags else []
-            return self.dialog("--default-item", selected, *flags, "--menu", label, "0", "0", "0", *entries)
+            return self.dialog("--default-item", selected, "--menu", label, "0", "0", "0", *entries)
         keys = list(items)
         print(label)
         for i, (key, description) in enumerate(items.items(), 1):
@@ -550,7 +549,7 @@ def pairing(ctid, ui):
     as_orca(ctid, "systemctl", "--user", "is-active", "--quiet", "orca-serve", check=True)
     addresses = {}
     tailscale = shell(ctid, "systemctl is-active --quiet tailscaled").returncode == 0
-    total = 4 if tailscale else 3
+    total = 3 if tailscale else 2
     if tailscale:
         status = tailscale_status(ctid)
         if status.get("BackendState") == "Running":
@@ -569,7 +568,7 @@ def pairing(ctid, ui):
         if status.get("BackendState") == "Running":
             ips = status.get("TailscaleIPs") or []
             if ipv4 := next((ip for ip in ips if ":" not in ip), None):
-                addresses["tailscale"] = str(IPv4Address(ipv4))
+                addresses["Tailscale"] = str(IPv4Address(ipv4))
             tailnet = status.get("CurrentTailnet") or {}
             name = ((status.get("Self") or {}).get("DNSName") or "").rstrip(".")
             if tailnet.get("MagicDNSEnabled") and name:
@@ -581,44 +580,48 @@ def pairing(ctid, ui):
     lan_config = shell(ctid, "cat /etc/orca-devbox-lan")
     if lan and lan_config.returncode == 0:
         if lan.ip in IPv4Network(lan_config.stdout.strip()):
-            addresses["lan"] = str(lan.ip)
+            addresses["LAN"] = str(lan.ip)
         else:
             print("Le préfixe du LAN a changé. Actualise devbox.lanSubnet dans /etc/nixos/host.nix.")
 
-    position = f"{total - 2}/{total}"
+    position = f"{total - 1}/{total}"
     connected = as_orca(ctid, "codex", "login", "status").returncode == 0
     if not connected and ui.yes("Connecter Codex à ChatGPT ?", True):
         with step(position, "Connexion de Codex à ChatGPT", "Codex connecté"):
             codex_login(ctid)
     else:
         print(f"[{position}] Codex · {'déjà connecté' if connected else 'reporté'}")
-    routes = {route: f"{'Réseau local' if route == 'lan' else 'Tailscale'} ({ip})" for route, ip in addresses.items()}
-    mobile = ui.menu("Appairer Orca Mobile", {**routes, "relay": "Orca Relay", "passer": "Passer cette étape"},
-                     next(iter(routes), "passer"), hide_tags=True)
-    if mobile and mobile != "passer":
-        with step(f"{total - 1}/{total}", "Appairage Orca Mobile", "Code d’appairage affiché"):
-            action("Dans Orca Mobile, choisis Scan code ou Paste code, puis confirme avec Pair.")
-            if mobile == "relay":
-                if as_orca(ctid, "orca-ide", "auth", "status").returncode:
-                    as_orca(ctid, "orca-ide", "auth", "login", check=True, interactive=True)
-                as_orca(ctid, "orca-ide", "pair", "--mobile", "--relay", check=True, interactive=True)
-            else:
-                as_orca(ctid, "orca-ide", "pair", "--mobile", "--address", addresses[mobile], check=True, interactive=True)
-        if ui.windows and routes:
-            input("Une fois le code scanné ou le lien copié, appuie sur Entrée pour continuer. ")
-    else:
-        print(f"[{total - 1}/{total}] Orca Mobile · reporté")
-    if routes:
-        desktop = ui.menu("Appairer Orca Desktop", {**routes, "passer": "Passer cette étape"},
-                          next(iter(routes)), hide_tags=True)
-        if desktop and desktop != "passer":
-            with step(f"{total}/{total}", "Appairage Orca Desktop", "Lien d’accès affiché"):
-                action("Dans Settings → Remote Orca Servers → Add server, choisis Paste access link.")
-                as_orca(ctid, "orca-ide", "pair", "--address", addresses[desktop], check=True, interactive=True)
+    print(f"[{total}/{total}] Appairage des appareils Orca")
+    targets = {}
+    for network, ip in addresses.items():
+        for client in ("Desktop", "Mobile"):
+            targets[f"Orca {client} · {network}"] = (client, ip)
+    targets["Orca Mobile · Orca Relay"] = ("Mobile", None)
+    choices = {label: ip or "Compte Orca" for label, (_, ip) in targets.items()}
+    choices["Terminer"] = "Revenir au shell Proxmox"
+    prompt = "Choisis l’appareil à appairer et son réseau. Chaque lien est propre au type de client."
+    if not addresses:
+        prompt += "\nPour Orca Desktop, connecte Tailscale ou configure le LAN privé."
+    while True:
+        choice = ui.menu(prompt, choices, next(iter(targets)) if addresses else "Terminer")
+        if choice not in targets:
+            break
+        client, ip = targets[choice]
+        if ip is None:
+            if as_orca(ctid, "orca-ide", "auth", "status").returncode:
+                as_orca(ctid, "orca-ide", "auth", "login", check=True, interactive=True)
+            network_args = ["--relay"]
         else:
-            print(f"[{total}/{total}] Orca Desktop · reporté")
-    else:
-        print(f"[{total}/{total}] Orca Desktop · configure le LAN privé ou connecte Tailscale.")
+            network_args = ["--address", ip]
+        if client == "Mobile":
+            action("Orca Mobile · scanne le QR avec Scan code ou colle le lien avec Paste code, puis confirme avec Pair.")
+            as_orca(ctid, "orca-ide", "pair", "--mobile", *network_args, check=True, interactive=True)
+        else:
+            action("Orca Desktop · colle ce lien dans Settings → Remote Orca Servers → Add server → Paste access link.")
+            as_orca(ctid, "orca-ide", "pair", *network_args, check=True, interactive=True)
+        # Garder le lien et le QR visibles pendant que l’utilisateur appaire son appareil.
+        if not Prompts(text=True).yes("Générer un lien pour un autre appareil ?", False):
+            break
     print(f"\n  Nouvel appareil   python3 /root/installer-proxmox --pair {ctid}", flush=True)
 
 

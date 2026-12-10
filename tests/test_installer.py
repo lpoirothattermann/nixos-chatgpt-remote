@@ -108,8 +108,8 @@ class InstallerTests(unittest.TestCase):
         name = "orca-102-1.exemple.ts.net"
         lan = IPv4Interface("192.168.1.102/24")
         for state, dns, use_lan, default in [
-            ("Running", True, True, "tailscale"), ("Running", False, False, "tailscale"),
-            ("NeedsLogin", True, True, "lan"), ("Stopped", False, False, "passer"),
+            ("Running", True, True, "Orca Desktop · Tailscale"), ("Running", False, False, "Orca Desktop · Tailscale"),
+            ("NeedsLogin", True, True, "Orca Desktop · LAN"), ("Stopped", False, False, "Terminer"),
         ]:
             with self.subTest(state=state, dns=dns, use_lan=use_lan):
                 # Tailscale peut conserver un nom et une IP même après déconnexion.
@@ -123,19 +123,34 @@ class InstallerTests(unittest.TestCase):
                 ui.yes.return_value = False
                 ui.menu.side_effect = lambda label, items, selected, **kw: selected
                 output = io.StringIO()
-                with patch.dict(pair.__globals__, address=lambda _: lan, shell=lambda _, cmd: replies[cmd],
-                                as_orca=orca), redirect_stdout(output):
+                with (patch.dict(pair.__globals__, address=lambda _: lan, shell=lambda _, cmd: replies[cmd],
+                                 as_orca=orca), patch("builtins.input", return_value="n"), redirect_stdout(output)):
                     pair(102, ui)
-                direct = (["tailscale"] if state == "Running" else []) + (["lan"] if use_lan else [])
-                self.assertEqual([(list(c.args[1]), c.args[2]) for c in ui.menu.call_args_list],
-                                 [(direct + ["relay", "passer"], default)] +
-                                 ([(direct + ["passer"], default)] if direct else []))
+                direct = (["Tailscale"] if state == "Running" else []) + (["LAN"] if use_lan else [])
+                offered = [f"Orca {client} · {route}" for route in direct for client in ("Desktop", "Mobile")]
+                self.assertEqual(list(ui.menu.call_args.args[1]), offered + ["Orca Mobile · Orca Relay", "Terminer"])
+                self.assertEqual(ui.menu.call_args.args[2], default)
                 self.assertEqual(f"http://{name}:3000" in output.getvalue(), state == "Running" and dns)
                 self.assertEqual("admin/dns" in output.getvalue(), state == "Running" and not dns)
                 paired = [c.args[2:] for c in orca.call_args_list if c.args[1] == "orca-ide"]
-                addr = ip if default == "tailscale" else str(lan.ip)
-                self.assertEqual(paired, [("pair", "--mobile", "--address", addr), ("pair", "--address", addr)]
-                                 if direct else [])
+                addr = ip if state == "Running" else str(lan.ip)
+                self.assertEqual(paired, [("pair", "--address", addr)] if direct else [])
+
+    def test_pairing_another_client_uses_its_own_scope(self):
+        pair = wizard["pairing"]
+        lan = IPv4Interface("192.168.1.102/24")
+        replies = {"systemctl is-active --quiet tailscaled": Mock(returncode=1),
+                   "cat /etc/orca-devbox-lan": Mock(returncode=0, stdout=str(lan.network))}
+        orca = Mock(side_effect=lambda _, *args, **kw: Mock(returncode=int(args == ("orca-ide", "auth", "status"))))
+        ui = Mock()
+        ui.menu.side_effect = ["Orca Mobile · LAN", "Orca Desktop · LAN", "Orca Mobile · Orca Relay"]
+        with (patch.dict(pair.__globals__, address=lambda _: lan, shell=lambda _, cmd: replies[cmd], as_orca=orca),
+              patch("builtins.input", side_effect=["o", "o", "n"]), redirect_stdout(io.StringIO())):
+            pair(102, ui)
+        self.assertEqual([c.args[2:] for c in orca.call_args_list if c.args[1] == "orca-ide"], [
+            ("pair", "--mobile", "--address", str(lan.ip)), ("pair", "--address", str(lan.ip)),
+            ("auth", "status"), ("auth", "login"), ("pair", "--mobile", "--relay"),
+        ])
 
     def test_bootstrap_pins_this_release_and_installer(self):
         launcher = (ROOT / "install.sh").read_text().splitlines()
