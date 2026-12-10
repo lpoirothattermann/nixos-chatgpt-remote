@@ -20,7 +20,7 @@ from contextlib import ExitStack, contextmanager
 from ipaddress import IPv4Address, IPv4Interface, IPv4Network
 from pathlib import Path
 
-RELEASE = "0.1.8"
+RELEASE = "0.1.9"
 SOURCE = f"github:lpoirothattermann/nixos-orca-devbox/{RELEASE}"
 HYDRA = 356767104
 TEMPLATE_SHA256 = "f0df3387d8fa6fa88d9fa3f1bf86848ada2e108c3a8f2db191436deb5aa92183"
@@ -469,11 +469,15 @@ def provision(s):
     extraAgents = [ {agent_list} ];
     lanSubnet = {json.dumps(subnet)};
   }};
+  services.getty.autologinUser = "root";
+  services.getty.helpLine = "Pour travailler avec le compte orca, tape su - orca";
 }}
 ''')
+    # Le switch conserve les getty actifs. systemd relance ceux qui attendaient encore un login.
     quiet(shell_command(ctid, 'set -eu; systemctl start nix-daemon.socket; cd /etc/nixos; '
                         'export NIX_CONFIG="extra-experimental-features = nix-command flakes"; '
                         'nix flake lock; nixos-rebuild switch --no-update-lock-file --flake .#devbox; '
+                        'pkill -x -P 1 agetty || test "$?" -eq 1; '
                         'systemctl start user@1000.service'), waiting="Construction et activation de NixOS")
     return interface.ip
 
