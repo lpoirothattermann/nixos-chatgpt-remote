@@ -9,17 +9,18 @@ import re
 import shlex
 import shutil
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
 import time
 import uuid
 from collections import deque
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from ipaddress import IPv4Address, IPv4Interface, IPv4Network
 from pathlib import Path
 
-RELEASE = "0.1.5"
+RELEASE = "0.1.6"
 SOURCE = f"github:lpoirothattermann/nixos-orca-devbox/{RELEASE}"
 HYDRA = 356767104
 TEMPLATE_SHA256 = "f0df3387d8fa6fa88d9fa3f1bf86848ada2e108c3a8f2db191436deb5aa92183"
@@ -381,6 +382,34 @@ def write_once(ctid, name, content):
           name, input=content, check=True)
 
 
+def prepare_lxc_mountpoint(directory):
+    # Le root mappé doit traverser ces deux dossiers pendant l’extraction (Proxmox #8295).
+    missing, private = [], []
+    with ExitStack() as opened:
+        for path, allowed in ((directory, {"rootfs"}), (directory / "rootfs", set())):
+            try:
+                fd = os.open(path, os.O_DIRECTORY | os.O_NOFOLLOW)
+            except FileNotFoundError:
+                missing.append(path)
+                continue
+            except NotADirectoryError:
+                raise SystemExit(f"Le chemin {path} doit être un répertoire Proxmox.") from None
+            opened.callback(os.close, fd)
+            info = os.fstat(fd)
+            # mountpoint renvoie 32 pour un chemin non monté, y compris sur un stockage avec bind mounts.
+            if ((info.st_uid, info.st_gid) != (os.geteuid(), os.getegid())
+                    or subprocess.run(["mountpoint", "-q", path]).returncode != 32
+                    or set(os.listdir(fd)) - allowed):
+                return
+            if stat.S_IMODE(info.st_mode) == 0o700:
+                private.append(fd)
+        # Une extraction avortée peut laisser ces deux répertoires vides en 0700.
+        for fd in private:
+            os.fchmod(fd, 0o755)
+    if missing:
+        subprocess.run(["mkdir", "-p", "-m", "0755", *missing], check=True)
+
+
 def start_container(s):
     ctid = str(s["ctid"])
     exists = any(str(r["vmid"]) == ctid for r in pve("/cluster/resources", "--type", "vm"))
@@ -391,6 +420,7 @@ def start_container(s):
             raise SystemExit("Cet identifiant appartient à une autre machine. Vérifie le CTID.")
     else:
         archive = template(Path(s.get("archive", DEFAULT_ARCHIVE)))
+        prepare_lxc_mountpoint(Path("/var/lib/lxc") / ctid)
         quiet(["pct", "create", ctid, str(archive), "--ostype", "nixos", "--arch", "amd64",
                "--hostname", f"orca-{ctid}", "--description", s["marker"], "--onboot", "1",
                "--unprivileged", "1", "--features", "nesting=1,keyctl=1",

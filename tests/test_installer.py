@@ -21,6 +21,40 @@ wizard = runpy.run_path(str(INSTALLER))
 
 
 class InstallerTests(unittest.TestCase):
+    def test_lxc_mountpoint_under_private_umask(self):
+        prepare = wizard["prepare_lxc_mountpoint"]
+        with tempfile.TemporaryDirectory() as tmp:
+            previous = os.umask(0o077)
+            try:
+                for existing in (False, True):
+                    with self.subTest(existing=existing):
+                        guest = Path(tmp) / ("102" if existing else "103")
+                        rootfs = guest / "rootfs"
+                        if existing:
+                            rootfs.mkdir(parents=True)
+                        prepare(guest)
+                        self.assertEqual([p.stat().st_mode & 0o777 for p in (guest, rootfs)], [0o755, 0o755])
+                state = Path(tmp) / "state.json"
+                state.touch()
+                self.assertEqual(state.stat().st_mode & 0o777, 0o600)
+            finally:
+                os.umask(previous)
+
+    def test_lxc_mountpoint_preserves_existing_data(self):
+        prepare = wizard["prepare_lxc_mountpoint"]
+        with tempfile.TemporaryDirectory() as tmp:
+            guest = Path(tmp) / "102"
+            guest.mkdir(mode=0o700)
+            rootfs = guest / "rootfs"
+            rootfs.mkdir(mode=0o700)
+            (rootfs / "données").touch()
+            prepare(guest)
+            self.assertEqual([p.stat().st_mode & 0o777 for p in (guest, rootfs)], [0o700, 0o700])
+            link = Path(tmp) / "103"
+            link.symlink_to(guest, target_is_directory=True)
+            with self.assertRaises(SystemExit):
+                prepare(link)
+
     def test_guest_streams_from_an_interactive_terminal(self):
         probe = textwrap.dedent(r"""
             import runpy
