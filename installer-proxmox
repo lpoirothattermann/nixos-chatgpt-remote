@@ -20,7 +20,7 @@ from contextlib import ExitStack, contextmanager
 from ipaddress import IPv4Address, IPv4Interface, IPv4Network
 from pathlib import Path
 
-RELEASE = "0.1.7"
+RELEASE = "0.1.8"
 SOURCE = f"github:lpoirothattermann/nixos-orca-devbox/{RELEASE}"
 HYDRA = 356767104
 TEMPLATE_SHA256 = "f0df3387d8fa6fa88d9fa3f1bf86848ada2e108c3a8f2db191436deb5aa92183"
@@ -510,13 +510,48 @@ def show_access(ctid, ip):
     print(f"  Appairage  python3 /root/installer-proxmox --pair {ctid}\n", flush=True)
 
 
-def codex_login(ctid):
-    qr_enabled = sys.stdout.isatty()
-    if qr_enabled and not shutil.which("qrencode"):
+def ensure_qrencode():
+    if not shutil.which("qrencode"):
         try:
             quiet(["apt-get", "install", "-y", "--no-install-recommends", "qrencode"])
         except (OSError, RuntimeError):
-            qr_enabled = False
+            return False
+    return True
+
+
+def print_terminal_qr(url, native_qr=None):
+    columns = shutil.get_terminal_size().columns
+    color = supports_color(sys.stdout)
+
+    def show_if_fits(qr):
+        plain = re.sub(r"\x1b\[[0-9;]*m", "", qr)
+        width = max(map(len, plain.splitlines()), default=0)
+        if 0 < width <= columns:
+            print(qr.rstrip("\n"), flush=True)
+            return True
+        return False
+
+    # Les couleurs du QR Mobile d’Orca encodent aussi des pixels de sa bordure.
+    if isinstance(native_qr, str) and (color or "\x1b" not in native_qr) and show_if_fits(native_qr):
+        return
+    if not ensure_qrencode():
+        print("QR indisponible sur ce nœud. Tu peux copier le lien affiché.")
+        return
+    # Une bordure plus étroite permet aussi de lire les liens Desktop sur 80 colonnes.
+    for margin in ("4", "2"):
+        try:
+            qr = subprocess.run(["qrencode", "-t", "ANSIUTF8" if color else "UTF8", "-m", margin, "-o", "-"],
+                                input=url, capture_output=True, text=True, check=True)
+        except (OSError, subprocess.CalledProcessError):
+            print("Impossible d’encoder ce QR. Tu peux copier le lien affiché.")
+            return
+        if show_if_fits(qr.stdout):
+            return
+    print("Terminal trop étroit pour le QR. Copie le lien ou élargis le terminal et redemande-le.")
+
+
+def codex_login(ctid):
+    qr_enabled = sys.stdout.isatty() and ensure_qrencode()
     action("Ouvre le lien de Codex sur ton téléphone puis saisis son code de connexion.")
     strip_ansi = re.compile(r"\x1b\[[0-9;]*m")
     command = orca_command(ctid, "codex", "login", "--device-auth")
@@ -528,11 +563,7 @@ def codex_login(ctid):
                 url = strip_ansi.sub("", line).strip()
                 if qr_enabled and re.fullmatch(r"https://[^\s\x00-\x1f]+/codex/device", url):
                     qr_enabled = False
-                    fmt = "ANSIUTF8" if supports_color(sys.stdout) else "UTF8"
-                    qr = subprocess.run(["qrencode", "-t", fmt, "-o", "-"], input=url, capture_output=True, text=True)
-                    width = len(strip_ansi.sub("", qr.stdout.partition("\n")[0]))
-                    if qr.returncode == 0 and 0 < width <= shutil.get_terminal_size().columns:
-                        print(qr.stdout, end="", flush=True)
+                    print_terminal_qr(url)
             if login.wait():
                 raise RuntimeError("Connexion Codex interrompue. Vérifie la connexion par code dans ton compte ChatGPT.")
         finally:
@@ -543,6 +574,35 @@ def codex_login(ctid):
 def tailscale_status(ctid):
     status = shell(ctid, "tailscale status --json --peers=false")
     return json.loads(status.stdout) if status.returncode == 0 and status.stdout.strip() else {}
+
+
+def show_pairing_link(ctid, client, network, ip):
+    mobile = client == "Lien Mobile"
+    flags = ["--mobile"] if mobile else []
+    route = ["--relay"] if ip is None else ["--address", ip]
+    reply = as_orca(ctid, "orca-ide", "pair", *flags, *route, "--json")
+    try:
+        response = json.loads(reply.stdout)
+    except (ValueError, TypeError):
+        raise RuntimeError("Réponse d’appairage illisible. Vérifie le service orca-serve dans le LXC.") from None
+    offer = response.get("result") if isinstance(response, dict) else None
+    if not isinstance(offer, dict):
+        raise RuntimeError("Orca n’a pas fourni d’offre d’appairage. Vérifie le service orca-serve dans le LXC.")
+    if reply.returncode or not offer.get("available"):
+        raise RuntimeError(offer.get("guidance") or "Orca n’a pas pu générer le lien d’appairage.")
+    url = offer.get("pairingUrl")
+    if (offer.get("scope") != ("mobile" if mobile else "runtime")
+            or not isinstance(url, str) or not re.fullmatch(r"orca://pair\?[!-~]+", url)):
+        raise RuntimeError("Orca a renvoyé un lien incompatible avec le client choisi.")
+    action(f"{client} · {network}")
+    if mobile:
+        print("Dans Orca Mobile, choisis Scan code ou Paste code.")
+    else:
+        print("Dans Orca Desktop, choisis Settings → Remote Orca Servers → Add server → Paste access link.")
+    if web_url := offer.get("webClientUrl"):
+        print(f"Accès navigateur   {web_url}")
+    print(url, flush=True)
+    print_terminal_qr(url, offer.get("qr"))
 
 
 def pairing(ctid, ui):
@@ -592,36 +652,31 @@ def pairing(ctid, ui):
     else:
         print(f"[{position}] Codex · {'déjà connecté' if connected else 'reporté'}")
     print(f"[{total}/{total}] Appairage des appareils Orca")
-    targets = {}
-    for network, ip in addresses.items():
-        for client in ("Desktop", "Mobile"):
-            targets[f"Orca {client} · {network}"] = (client, ip)
-    targets["Orca Mobile · Orca Relay"] = ("Mobile", None)
-    choices = {label: ip or "Compte Orca" for label, (_, ip) in targets.items()}
-    choices["Terminer"] = "Revenir au shell Proxmox"
-    prompt = "Choisis l’appareil à appairer et son réseau. Chaque lien est propre au type de client."
-    if not addresses:
-        prompt += "\nPour Orca Desktop, connecte Tailscale ou configure le LAN privé."
+    # Un menu dans le flux du terminal laisse le QR et le lien visibles et copiables.
+    console = Prompts(text=True)
+    choices = {"Lien Desktop": "Appairer un ordinateur", "Lien Mobile": "Appairer un téléphone",
+               "Continuer": "Passer à la suite"}
     while True:
-        choice = ui.menu(prompt, choices, next(iter(targets)) if addresses else "Terminer")
-        if choice not in targets:
+        client = console.menu("\nAppairage Orca", choices, "Continuer")
+        if client is None or client == "Continuer":
             break
-        client, ip = targets[choice]
-        if ip is None:
-            if as_orca(ctid, "orca-ide", "auth", "status").returncode:
+        networks = addresses.copy()
+        if client == "Lien Mobile":
+            networks["Orca Relay"] = "Compte Orca"
+        if not networks:
+            print("Pour un lien Desktop, connecte Tailscale ou configure le LAN privé.")
+            continue
+        network = next(iter(networks))
+        if len(networks) > 1:
+            network = ui.menu(f"{client} · Choisis le réseau", networks, network)
+            if network is None:
+                continue
+        try:
+            if network == "Orca Relay" and as_orca(ctid, "orca-ide", "auth", "status").returncode:
                 as_orca(ctid, "orca-ide", "auth", "login", check=True, interactive=True)
-            network_args = ["--relay"]
-        else:
-            network_args = ["--address", ip]
-        if client == "Mobile":
-            action("Orca Mobile · scanne le QR avec Scan code ou colle le lien avec Paste code, puis confirme avec Pair.")
-            as_orca(ctid, "orca-ide", "pair", "--mobile", *network_args, check=True, interactive=True)
-        else:
-            action("Orca Desktop · colle ce lien dans Settings → Remote Orca Servers → Add server → Paste access link.")
-            as_orca(ctid, "orca-ide", "pair", *network_args, check=True, interactive=True)
-        # Garder le lien et le QR visibles pendant que l’utilisateur appaire son appareil.
-        if not Prompts(text=True).yes("Générer un lien pour un autre appareil ?", False):
-            break
+            show_pairing_link(ctid, client, network, addresses.get(network))
+        except (RuntimeError, subprocess.CalledProcessError) as error:
+            print(f"Appairage interrompu. {error}", file=sys.stderr, flush=True)
     print(f"\n  Nouvel appareil   python3 /root/installer-proxmox --pair {ctid}", flush=True)
 
 

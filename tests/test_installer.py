@@ -108,8 +108,8 @@ class InstallerTests(unittest.TestCase):
         name = "orca-102-1.exemple.ts.net"
         lan = IPv4Interface("192.168.1.102/24")
         for state, dns, use_lan, default in [
-            ("Running", True, True, "Orca Desktop · Tailscale"), ("Running", False, False, "Orca Desktop · Tailscale"),
-            ("NeedsLogin", True, True, "Orca Desktop · LAN"), ("Stopped", False, False, "Terminer"),
+            ("Running", True, True, "Tailscale"), ("Running", False, False, "Tailscale"),
+            ("NeedsLogin", True, True, "LAN"), ("Stopped", False, False, None),
         ]:
             with self.subTest(state=state, dns=dns, use_lan=use_lan):
                 # Tailscale peut conserver un nom et une IP même après déconnexion.
@@ -118,39 +118,89 @@ class InstallerTests(unittest.TestCase):
                 replies = {"systemctl is-active --quiet tailscaled": Mock(returncode=0),
                            "cat /etc/orca-devbox-lan": Mock(returncode=0 if use_lan else 1, stdout=str(lan.network)),
                            "tailscale status --json --peers=false": Mock(returncode=0, stdout=json.dumps(status))}
-                orca = Mock(return_value=Mock(returncode=0))
+                display = Mock()
                 ui = Mock(windows=False)
                 ui.yes.return_value = False
-                ui.menu.side_effect = lambda label, items, selected, **kw: selected
+                ui.menu.side_effect = lambda label, items, selected: selected
                 output = io.StringIO()
                 with (patch.dict(pair.__globals__, address=lambda _: lan, shell=lambda _, cmd: replies[cmd],
-                                 as_orca=orca), patch("builtins.input", return_value="n"), redirect_stdout(output)):
+                                 as_orca=Mock(return_value=Mock(returncode=0)), show_pairing_link=display),
+                      patch("sys.stdin", io.StringIO("1\n2\n3\n")), redirect_stdout(output)):
                     pair(102, ui)
                 direct = (["Tailscale"] if state == "Running" else []) + (["LAN"] if use_lan else [])
-                offered = [f"Orca {client} · {route}" for route in direct for client in ("Desktop", "Mobile")]
-                self.assertEqual(list(ui.menu.call_args.args[1]), offered + ["Orca Mobile · Orca Relay", "Terminer"])
-                self.assertEqual(ui.menu.call_args.args[2], default)
+                networks = [direct, direct + ["Orca Relay"]]
+                self.assertEqual([list(c.args[1]) for c in ui.menu.call_args_list],
+                                 [options for options in networks if len(options) > 1])
+                for c in ui.menu.call_args_list:
+                    self.assertEqual(c.args[2], default)
                 self.assertEqual(f"http://{name}:3000" in output.getvalue(), state == "Running" and dns)
                 self.assertEqual("admin/dns" in output.getvalue(), state == "Running" and not dns)
-                paired = [c.args[2:] for c in orca.call_args_list if c.args[1] == "orca-ide"]
                 addr = ip if state == "Running" else str(lan.ip)
-                self.assertEqual(paired, [("pair", "--address", addr)] if direct else [])
+                self.assertEqual([c.args[1:] for c in display.call_args_list],
+                                 [("Lien Desktop", default, addr), ("Lien Mobile", default, addr)]
+                                 if direct else [("Lien Mobile", "Orca Relay", None)])
 
-    def test_pairing_another_client_uses_its_own_scope(self):
+    def test_pairing_returns_to_three_choices_without_acknowledgement(self):
         pair = wizard["pairing"]
         lan = IPv4Interface("192.168.1.102/24")
         replies = {"systemctl is-active --quiet tailscaled": Mock(returncode=1),
                    "cat /etc/orca-devbox-lan": Mock(returncode=0, stdout=str(lan.network))}
-        orca = Mock(side_effect=lambda _, *args, **kw: Mock(returncode=int(args == ("orca-ide", "auth", "status"))))
-        ui = Mock()
-        ui.menu.side_effect = ["Orca Mobile · LAN", "Orca Desktop · LAN", "Orca Mobile · Orca Relay"]
-        with (patch.dict(pair.__globals__, address=lambda _: lan, shell=lambda _, cmd: replies[cmd], as_orca=orca),
-              patch("builtins.input", side_effect=["o", "o", "n"]), redirect_stdout(io.StringIO())):
-            pair(102, ui)
+        def invoke(_, *args, **kwargs):
+            if args[:2] != ("orca-ide", "pair"):
+                return Mock(returncode=int(args == ("orca-ide", "auth", "status")))
+            scope = "mobile" if "--mobile" in args else "runtime"
+            offer = {"available": True, "scope": scope, "pairingUrl": f"orca://pair?code={scope}",
+                     "qr": "QR natif" if scope == "mobile" else None}
+            return Mock(returncode=0, stdout=json.dumps({"result": offer}))
+
+        orca = Mock(side_effect=invoke)
+        qr = Mock()
+        output = io.StringIO()
+        # Desktop deux fois, Mobile via Relay, puis Continuer. Aucun accord intermédiaire.
+        with (patch.dict(pair.__globals__, address=lambda _: lan, shell=lambda _, cmd: replies[cmd],
+                         as_orca=orca, print_terminal_qr=qr),
+              patch("sys.stdin", io.StringIO("1\n1\n2\n2\n3\n")), redirect_stdout(output)):
+            pair(102, wizard["Prompts"](text=True))
+        menu = output.getvalue()
+        self.assertEqual(menu.count("1. Lien Desktop"), 4)
+        self.assertEqual(menu.count("2. Lien Mobile"), 4)
+        self.assertEqual(menu.count("3. Continuer"), 4)
+        self.assertEqual([c.args for c in qr.call_args_list],
+                         [("orca://pair?code=runtime", None)] * 2 + [("orca://pair?code=mobile", "QR natif")])
         self.assertEqual([c.args[2:] for c in orca.call_args_list if c.args[1] == "orca-ide"], [
-            ("pair", "--mobile", "--address", str(lan.ip)), ("pair", "--address", str(lan.ip)),
-            ("auth", "status"), ("auth", "login"), ("pair", "--mobile", "--relay"),
+            ("pair", "--address", str(lan.ip), "--json"), ("pair", "--address", str(lan.ip), "--json"),
+            ("auth", "status"), ("auth", "login"), ("pair", "--mobile", "--relay", "--json"),
         ])
+
+        orca.reset_mock()
+        with (patch.dict(pair.__globals__, address=lambda _: lan, shell=lambda _, cmd: replies[cmd], as_orca=orca),
+              patch("sys.stdin", io.StringIO("3\n")), redirect_stdout(io.StringIO())):
+            pair(102, wizard["Prompts"](text=True))
+        self.assertFalse(any(c.args[1] == "orca-ide" for c in orca.call_args_list))
+
+    def test_desktop_qr_passes_link_on_stdin_and_fits_the_terminal(self):
+        display = wizard["print_terminal_qr"]
+        url = "orca://pair?code=exemple"
+        output = io.StringIO()
+        with (patch.dict(display.__globals__, ensure_qrencode=Mock(return_value=True)),
+              patch("shutil.get_terminal_size", return_value=os.terminal_size((80, 48))),
+              patch("subprocess.run", side_effect=[Mock(returncode=0, stdout="█" * 81),
+                                                   Mock(returncode=0, stdout="█" * 77)]) as encode,
+              redirect_stdout(output)):
+            display(url)
+        self.assertEqual(output.getvalue(), "█" * 77 + "\n")
+        for c in encode.call_args_list:
+            self.assertEqual(c.kwargs["input"], url)
+            self.assertNotIn(url, c.args[0])
+
+    def test_mobile_qr_without_color(self):
+        display = wizard["print_terminal_qr"]
+        output = io.StringIO()
+        with (patch.dict(display.__globals__, ensure_qrencode=Mock(return_value=True)),
+              patch("subprocess.run", return_value=Mock(stdout="▄▀")) as encode, redirect_stdout(output)):
+            display("orca://pair?code=mobile", "\033[47m\033[30m▀\033[0m")
+        self.assertIn("UTF8", encode.call_args.args[0])
+        self.assertEqual(output.getvalue(), "▄▀\n")
 
     def test_bootstrap_pins_this_release_and_installer(self):
         launcher = (ROOT / "install.sh").read_text().splitlines()
