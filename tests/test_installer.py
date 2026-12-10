@@ -1,10 +1,12 @@
 import hashlib
 import io
+import json
 import runpy
+import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -42,3 +44,38 @@ class InstallerTests(unittest.TestCase):
         launcher = (ROOT / "install.sh").read_text().splitlines()
         self.assertIn("version=" + wizard["RELEASE"], launcher)
         self.assertIn("digest=" + hashlib.sha256(INSTALLER.read_bytes()).hexdigest(), launcher)
+
+    def test_reinstall_after_deletion_then_resume(self):
+        main = wizard["main"]
+        previous = '{"ctid":102,"storage":"local-lvm"}\n'
+        selected = {"ctid": 102, "storage": "ssd"}
+        install = Mock(side_effect=RuntimeError("interruption de test"))
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory)
+            pending = state / "102.json"
+            pending.write_text(previous)
+            with (patch.dict(main.__globals__, STATE=state, configure=Mock(return_value=selected),
+                             install=install, show_access=Mock()),
+                  patch("sys.argv", ["installer-proxmox", "--text"]), patch("os.geteuid", return_value=0),
+                  patch("os.uname", return_value=Mock(machine="x86_64")), patch("shutil.which", return_value="/usr/bin"),
+                  patch("subprocess.run") as pvesh, patch("builtins.input", return_value="n"),
+                  redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO())):
+                # Un autre invité a pris le CTID entre l’affichage du tableau et sa confirmation.
+                pvesh.return_value.returncode = 1
+                pvesh.return_value.stderr = "guest ID 102 is already in use"
+                with self.assertRaisesRegex(SystemExit, "CTID 102"):
+                    main()
+                self.assertEqual(pending.read_text(), previous)
+                install.assert_not_called()
+
+                pvesh.return_value.returncode = 0
+                with self.assertRaisesRegex(RuntimeError, "interruption de test"):
+                    main()
+                install.assert_called_once_with(selected)
+                self.assertEqual(json.loads(pending.read_text()), selected)
+
+                install.reset_mock(side_effect=True)
+                with patch("sys.argv", ["installer-proxmox", "--text", "--resume", "102"]):
+                    main()
+                install.assert_called_once_with(selected)
+                self.assertFalse(pending.exists())
