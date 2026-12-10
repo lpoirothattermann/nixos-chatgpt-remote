@@ -71,6 +71,17 @@ in {
       mise pnpm (lib.hiPrio nodeShims) google-chrome bubblewrap docker-compose
     ] ++ map (agent: pkgs.${agent}) cfg.extraAgents;
     environment.localBinInPath = true;
+    system.activationScripts.orcaUpdate.text = ''
+      (
+        set -eu
+        dir=/root/.local/bin
+        mkdir -p "$dir"
+        tmp=$(mktemp "$dir/.update.XXXXXXXX")
+        trap 'rm -f -- "$tmp"' EXIT
+        install -o root -g root -m 0700 ${../scripts/update.py} "$tmp"
+        mv -fT -- "$tmp" "$dir/update"
+      )
+    '';
     environment.sessionVariables.ORCA_USER_DATA_PATH = profile;
     programs.npm = {
       enable = true;
@@ -90,6 +101,7 @@ in {
       node.compile = false
     '';
     environment.etc."codex/skills/chrome-devtools-cli".source = devtoolsSkill;
+    environment.etc."orca-devbox/AGENTS.md".source = ../assets/AGENTS.md;
     environment.etc."orca-devbox-lan" = lib.mkIf (cfg.lanSubnet != null) { text = cfg.lanSubnet; };
     systemd.tmpfiles.rules = [
       "d /home/orca/Code 0700 orca users -"

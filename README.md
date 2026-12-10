@@ -7,7 +7,7 @@ Orca Desktop ── LAN privé ou Tailscale ──┐
 Orca Mobile ── LAN, Tailscale ou Relay ──┴── LXC NixOS → Orca Server → Codex et outils
 ```
 
-La version 0.1.9 utilise l’archive Linux autonome d’Orca Server 1.4.301 et Codex CLI 0.175.0. Nix vérifie les archives et `nix-ld` permet de conserver le Node livré par Orca. Desktop gère les projets et les terminaux à distance. Mobile permet notamment de suivre les agents, d’envoyer des entrées au terminal et de consulter les fichiers et les diffs. [Distribution serveur Orca](https://github.com/stablyai/orca/releases/tag/v1.4.301) · [Fonctions mobiles](https://orca.dev/docs/mobile)
+La version 0.1.10 utilise l’archive Linux autonome d’Orca Server 1.4.301 et Codex CLI 0.175.0. Nix vérifie les archives et `nix-ld` permet de conserver le Node livré par Orca. Desktop gère les projets et les terminaux à distance. Mobile permet notamment de suivre les agents, d’envoyer des entrées au terminal et de consulter les fichiers et les diffs. [Distribution serveur Orca](https://github.com/stablyai/orca/releases/tag/v1.4.301) · [Fonctions mobiles](https://orca.dev/docs/mobile)
 
 ## Installer depuis Proxmox
 
@@ -21,7 +21,7 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/lpoirothattermann/nixos-
 2. **Vérifie le tableau.** Chaque ligne est modifiable, y compris les 4 cœurs proposés, le pont et l’archive NixOS. Codex et Tailscale sont installés dans chaque LXC. **Options Orca** permet de régler le LAN privé, l’accès des agents au socket Docker, Claude Code et OpenCode. Utilise les flèches et **Entrée** pour ouvrir un réglage, **Espace** pour cocher une option et **Tab** pour changer de bouton.
 3. **Choisis Installer, puis Créer.** **Revenir** rouvre le tableau avec tes réglages. Le terminal affiche les étapes de création, de construction NixOS et de démarrage d’Orca. À la fin, il affiche l’IPv4, la commande de terminal sous `orca` et la clé SSH publique pour Git.
 
-Le lanceur vérifie le SHA-256 de l’assistant avant de le conserver dans `/root/installer-proxmox`. L’assistant installe `whiptail` sur le nœud si nécessaire. Le modèle LXC NixOS 26.11 est lui aussi vérifié, y compris si tu choisis une copie locale sous **Archive**. Pour reproduire exactement cette version, remplace `main` par `0.1.9` dans la commande. [Modèle NixOS utilisé](https://hydra.nixos.org/build/356767104)
+Le lanceur vérifie le SHA-256 de l’assistant avant de le conserver dans `/root/installer-proxmox`. L’assistant installe `whiptail` sur le nœud si nécessaire. Le modèle LXC NixOS 26.11 est lui aussi vérifié, y compris si tu choisis une copie locale sous **Archive**. Pour reproduire exactement cette version, remplace `main` par `0.1.10` dans la commande. [Modèle NixOS utilisé](https://hydra.nixos.org/build/356767104)
 
 Si tu as supprimé le LXC, relance la commande d’installation et choisis le même CTID. Dès que tu confirmes **Créer**, l’assistant vérifie que le CTID est toujours libre et enregistre tes nouveaux réglages. Pour reprendre une installation interrompue avec ses réglages enregistrés, lance `python3 /root/installer-proxmox --resume 102`. Cette commande recrée le LXC s’il a été supprimé.
 
@@ -113,7 +113,7 @@ Sur les petits conteneurs Android, la devbox propose des limites Gradle dans `~/
 |---|---|
 | `/etc/nixos/host.nix` | Options locales `devbox.android`, `extraAgents`, `dockerAccess`, `lanSubnet` et modules NixOS personnels. |
 | `~/.local/share/orca` | Profil privé, projets enregistrés, état des terminaux, identités et appareils appairés. |
-| `~/.codex`, `~/.agents/skills` | Login, configuration et instructions de Codex, Skills personnels. L’exemple initial `~/.codex/AGENTS.md` est modifiable. Les instructions propres à un dépôt vont dans son `AGENTS.md`. |
+| `~/.codex`, `~/.agents/skills` | Login et configuration de Codex, skills personnels. La commande `update` remplace `~/.codex/AGENTS.md` par les consignes publiées. Les instructions propres à un dépôt vont dans son `AGENTS.md`. |
 | `/etc/codex/skills` | Skill Chrome fourni avec la version de son CLI. Les agents optionnels reçoivent un lien dans leur répertoire de Skills. |
 | `~/.config/environment.d/*.conf` | Variables personnelles du gestionnaire systemd utilisateur, sous la forme `NOM=valeur`. Redémarre le LXC entre deux tâches pour les transmettre aussi au démon de terminaux. |
 
@@ -123,16 +123,20 @@ Configure Vaultwarden sous `orca` avec `bw config server https://ton-coffre.exam
 
 ## Mettre à jour et revenir en arrière
 
-En root dans le LXC, conserve une copie du `flake.nix` et du `flake.lock` de `/etc/nixos`. Remplace le tag à la fin de `inputs.devbox.url` par celui de la release souhaitée, puis :
+Depuis la console **root du LXC**, tape `update`. La commande récupère la dernière release du dépôt officiel, actualise les paquets et les skills et applique la configuration avec tes réglages de `/etc/nixos/host.nix`. Seul `root` a accès au script `/root/.local/bin/update` (mode `0700`). Si ton installation utilise un fork ou une source locale, mets cette source à jour manuellement.
+
+À chaque lancement, `update` remplace les consignes personnalisées de `/home/orca/.codex/AGENTS.md` par celles de la release, sans sauvegarde. Les nouveaux chats les chargeront. Si le binaire d’Orca Server change, `update` redémarre automatiquement le service actif après l’activation. Les clients se déconnectent pendant ce redémarrage.
+
+**Première mise à jour depuis la 0.1.9 ou une version Orca antérieure.** En root dans le LXC, conserve une copie de `/etc/nixos/flake.nix` et de `/etc/nixos/flake.lock`. Dans `flake.nix`, remplace le tag à la fin de `inputs.devbox.url` par `0.1.10`. Exécute ensuite ces commandes pour installer `update` et synchroniser les consignes.
 
 ```sh
 cd /etc/nixos
 nix flake update devbox
-nixos-rebuild build --flake .#devbox
 nixos-rebuild switch --flake .#devbox
+update
 ```
 
-Une modification de `host.nix` seule se déploie avec la dernière commande. Pour revenir à la génération système précédente, lance `nixos-rebuild switch --rollback --no-reexec`, puis restaure les deux fichiers conservés avant le prochain rebuild. Cette commande utilise le `nixos-rebuild` déjà installé. Une génération Nix couvre les logiciels et la configuration système. Pour retrouver aussi une base Orca, un dépôt, un AVD ou des identifiants dans leur état antérieur, utilise une sauvegarde Proxmox du LXC réalisée avant la mise à jour. [Releases du projet](https://github.com/lpoirothattermann/nixos-orca-devbox/releases)
+Une modification de `host.nix` seule se déploie depuis `/etc/nixos` avec `nixos-rebuild switch --flake .#devbox`. Pour préparer un retour arrière, conserve `flake.nix` et `flake.lock` avant la mise à jour. Pour revenir à la génération système précédente, lance `nixos-rebuild switch --rollback --no-reexec`, puis restaure les deux fichiers avant le prochain rebuild. Une génération Nix couvre les logiciels et la configuration système. Pour retrouver aussi une base Orca, un dépôt, un AVD ou des identifiants dans leur état antérieur, utilise une sauvegarde Proxmox du LXC réalisée avant la mise à jour. [Releases du projet](https://github.com/lpoirothattermann/nixos-orca-devbox/releases)
 
 **Pour publier une version du projet**, règle `RELEASE` dans `installer-proxmox`, puis `version` et `digest` dans `install.sh` avec le résultat de `sha256sum installer-proxmox`. Lance `python3 -m unittest discover -s tests`. Publie le tag et joins le fichier `installer-proxmox` à sa release avant de diffuser le lanceur sur `main`.
 
