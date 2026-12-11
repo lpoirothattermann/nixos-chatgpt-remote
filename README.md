@@ -4,22 +4,22 @@ Une devbox IA distante pour Proxmox VE. Orca Server héberge les dépôts, les w
 
 ```text
 Orca Desktop ── LAN privé ou Tailscale ──┐
-Orca Mobile ── LAN, Tailscale ou Relay ──┴── LXC NixOS → Orca Server → Codex et outils
+Orca Mobile ── LAN, Tailscale ou Relay ──┴── LXC NixOS → Orca Server → Codex, Claude Code et outils
 ```
 
-La version 1.0.0 utilise l’archive Linux autonome d’Orca Server 1.4.301 et Codex CLI 0.175.0. Nix vérifie les archives et `nix-ld` permet de conserver le Node livré par Orca. Desktop gère les projets et les terminaux à distance. Mobile permet notamment de suivre les agents, d’envoyer des entrées au terminal et de consulter les fichiers et les diffs. [Distribution serveur Orca](https://github.com/stablyai/orca/releases/tag/v1.4.301) · [Fonctions mobiles](https://orca.dev/docs/mobile)
+La version 1.0.1 inclut l’archive Linux autonome d’Orca Server 1.4.301, Codex CLI 0.175.0 et le paquet Claude Code de Nixpkgs. Nix vérifie les archives et `nix-ld` permet de conserver le Node livré par Orca. Desktop gère les projets et les terminaux à distance. Mobile permet notamment de suivre les agents, d’envoyer des entrées au terminal et de consulter les fichiers et les diffs. [Distribution serveur Orca](https://github.com/stablyai/orca/releases/tag/v1.4.301) · [Fonctions mobiles](https://orca.dev/docs/mobile)
 
 ## Installer depuis Proxmox
 
-Dans l’interface de **Proxmox VE 9 amd64**, ouvre le **Shell** du nœud en tant que **root**. La 1.0.0 s’installe dans un nouveau LXC. Prévois un pont réseau, un stockage acceptant les conteneurs et un accès Internet sortant pour le nœud et le LXC.
+Dans l’interface de **Proxmox VE 9 amd64**, ouvre le **Shell** du nœud en tant que **root**. L’assistant installe la devbox dans un nouveau LXC. Prévois un pont réseau, un stockage acceptant les conteneurs et un accès Internet sortant pour le nœud et le LXC.
 
 ```sh
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/lpoirothattermann/nixos-orca-devbox/main/install.sh)"
 ```
 
-Choisis **Par défaut** pour créer un LXC non privilégié avec le prochain CTID libre, DHCP, 4 cœurs, 8 Gio de RAM, 64 Gio de disque et l’accès depuis le LAN privé. Codex et Tailscale sont inclus. **Avancé** permet de choisir le pont, une IPv4 statique, les stockages, les ressources, les agents supplémentaires, l’accès Docker et le profil Android. L’émulateur est proposé sur un nœud équipé de KVM. Vérifie le récapitulatif puis confirme **Créer**.
+Choisis **Par défaut** pour créer un LXC non privilégié avec le prochain CTID libre, DHCP, 4 cœurs, 8 Gio de RAM, 64 Gio de disque et l’accès depuis le LAN privé. Les deux modes incluent Codex, Claude Code et Tailscale. **Avancé** permet de choisir le pont, une IPv4 statique, les stockages, les ressources, l’accès Docker et le profil Android, ou d’ajouter OpenCode. L’émulateur est proposé sur un nœud équipé de KVM. Vérifie le récapitulatif puis confirme **Créer**.
 
-Le lanceur vérifie le SHA-256 de l’installateur. Proxmox télécharge le modèle NixOS sur le stockage de modèles (`vztmpl`) et vérifie son SHA-256, y compris si le fichier y est déjà présent. Le disque du LXC utilise un stockage acceptant les conteneurs. En mode avancé, **Archive** accepte aussi le chemin d’une copie locale du même modèle. Pour épingler le lanceur, remplace `main` par `1.0.0` dans la commande. Pour installer ton propre flake, passe `--source RÉFÉRENCE` à `python3 /root/installer-proxmox` sur le nœud. La source doit être accessible depuis le LXC. [Modèle NixOS utilisé](https://hydra.nixos.org/build/356767104)
+Le lanceur vérifie le SHA-256 de l’installateur. Proxmox télécharge le modèle NixOS sur le stockage de modèles (`vztmpl`) et vérifie son SHA-256, y compris si le fichier y est déjà présent. Le disque du LXC utilise un stockage acceptant les conteneurs. En mode avancé, **Archive** accepte aussi le chemin d’une copie locale du même modèle. Pour épingler le lanceur, remplace `main` par `1.0.1` dans la commande. Pour installer ton propre flake, passe `--source RÉFÉRENCE` à `python3 /root/installer-proxmox` sur le nœud. La source doit être accessible depuis le LXC. [Modèle NixOS utilisé](https://hydra.nixos.org/build/356767104)
 
 Une fois la création lancée, tu peux fermer le shell. L’installation continue dans un service transitoire systemd. La commande `journalctl -u …` affichée au départ permet de retrouver son journal. `Ctrl+C` annule la tentative et arrête le conteneur en cours de configuration.
 
@@ -30,6 +30,8 @@ Si la configuration du nouveau LXC échoue, l’assistant propose de le supprime
 Ouvre la **Console** du LXC dans Proxmox, ou utilise `pct enter CTID` sur le nœud. Le bandeau de connexion rappelle les commandes avec le compte à utiliser. Pour joindre le réseau Tailscale, lance en root `tailscale up --qr` et autorise la devbox. Le LAN privé ou Orca Relay sur mobile peuvent également servir à l’appairage.
 
 Passe sous le compte du serveur avec `su - orca`. Pour connecter Codex, lance `codex login --device-auth`, ouvre le lien indiqué et saisis le code. `codex login status` vérifie la connexion. [Authentification Codex](https://developers.openai.com/codex/auth)
+
+La devbox est prête même sans compte Claude. Sous `orca`, `claude --version` vérifie l’installation. Si tu veux te connecter, lance `claude auth login`, ouvre le lien sur ton ordinateur et colle le code dans la console si Claude le demande. `claude auth status` affiche l’état de la connexion. [Connexion à Claude Code depuis un conteneur](https://code.claude.com/docs/en/troubleshoot-install#oauth-login-fails-in-wsl2-ssh-or-containers)
 
 Sous `orca`, lance `orca-ide pair` pour Desktop ou `orca-ide pair --mobile` pour Mobile sur le LAN. Pour un appareil du même réseau Tailscale, indique l’adresse à annoncer.
 
@@ -49,7 +51,7 @@ La fermeture d’un client laisse les tâches en cours sur le serveur. Un redém
 
 L’onglet **Console** du LXC ouvre une session `root`. Utilise `su - orca` pour travailler dans `/home/orca`.
 
-Place tes dépôts dans **`~/Code`**. Utilise le sélecteur de projets d’Orca ou enregistre un dépôt existant avec `orca-ide repo add --path "$HOME/Code/mon-projet"`. Choisis Codex dans le projet. `orca-ide agent installed` liste les agents détectés sur le serveur. Claude Code et OpenCode utilisent leur propre authentification dans un terminal du compte `orca`. Pour ajouter un autre agent pris en charge, ajoute son paquet à `environment.systemPackages` dans `host.nix`, applique la configuration et vérifie sa détection. [Agents pris en charge](https://orca.dev/docs/agents/supported)
+Place tes dépôts dans **`~/Code`**. Utilise le sélecteur de projets d’Orca ou enregistre un dépôt existant avec `orca-ide repo add --path "$HOME/Code/mon-projet"`. Tu peux choisir Codex ou Claude Code dans le projet. `orca-ide agent installed` liste les agents détectés sur le serveur. Si tu as ajouté OpenCode, connecte-le également depuis un terminal du compte `orca`. Pour ajouter un autre agent pris en charge, ajoute son paquet à `environment.systemPackages` dans `host.nix`, applique la configuration et vérifie sa détection. [Agents pris en charge](https://orca.dev/docs/agents/supported)
 
 - **Développement.** Git, client SSH, CMake, Python 3, ripgrep, lazygit, btop et htop sont installés. À l’ouverture de la première session utilisateur systemd, la devbox crée une clé Ed25519 pour `orca` si la paire est absente. Enregistre la clé **publique** `~/.ssh/id_ed25519.pub` affichée à la fin de l’installation auprès de ta forge. La clé privée reste dans le home du LXC.
 - **Node.** Node 26, Node 24, npm et pnpm sont fournis. `node`, `npm` et `npx` suivent `.nvmrc` ou `.node-version` via mise. Pour une autre version déclarée par ton projet, utilise `mise install` dans le dépôt. [Node avec mise](https://mise.jdx.dev/lang/node.html)
@@ -115,7 +117,7 @@ Sur les petits conteneurs Android, la devbox propose des limites Gradle dans `~/
 | `/etc/nixos/host.nix` | Options locales `devbox.android`, `extraAgents`, `dockerAccess`, `lanSubnet` et modules NixOS personnels. |
 | `~/.local/share/orca` | Profil privé, projets enregistrés, état des terminaux, identités et appareils appairés. |
 | `~/.codex`, `~/.agents/skills` | Login et configuration de Codex, skills personnels. La commande `update` remplace `~/.codex/AGENTS.md` par les consignes publiées. Les instructions propres à un dépôt vont dans son `AGENTS.md`. |
-| `/etc/codex/skills` | Skill Chrome fourni avec la version de son CLI. Les agents optionnels reçoivent un lien dans leur répertoire de Skills. |
+| `/etc/codex/skills` | Skill Chrome fourni avec la version de son CLI. Claude Code et, si tu l’ajoutes, OpenCode y accèdent depuis leur répertoire de skills. |
 | `~/.config/environment.d/*.conf` | Variables personnelles du gestionnaire systemd utilisateur, sous la forme `NOM=valeur`. Redémarre le LXC entre deux tâches pour les transmettre aussi au démon de terminaux. |
 
 Pour partager un MCP entre agents, sélectionne **le serveur distant** dans **Settings → MCP servers**. Tu peux également utiliser la configuration native d’un agent, par exemple `codex mcp add`. Orca laisse chaque agent appliquer ses permissions natives dès la première configuration. Les choix suivants se gèrent dans **Settings → Agents**. [MCP par hôte](https://orca.dev/docs/agents/mcp-servers) · [Skills Codex](https://developers.openai.com/codex/skills)
@@ -136,14 +138,14 @@ Pour préparer un retour arrière, conserve une copie de `/etc/nixos/flake.lock`
 
 ## Dépannage
 
-**Reprendre dans un LXC conservé.** Consulte le journal de l’unité `orca-install-…` sur le nœud. Si nécessaire, démarre le LXC avec `pct start CTID`, puis ouvre-le avec `pct enter CTID`. Lorsque `/etc/nixos/flake.nix` et `host.nix` sont présents, corrige la cause signalée et utilise la configuration sur place. Pour l’installation officielle 1.0.0, lance ces commandes en root dans le LXC.
+**Reprendre dans un LXC conservé.** Consulte le journal de l’unité `orca-install-…` sur le nœud. Si nécessaire, démarre le LXC avec `pct start CTID`, puis ouvre-le avec `pct enter CTID`. Lorsque `/etc/nixos/flake.nix` et `host.nix` sont présents, corrige la cause signalée et utilise la configuration sur place. Pour l’installation officielle 1.0.1, lance ces commandes en root dans le LXC.
 
 ```sh
 cd /etc/nixos
 export NIX_CONFIG='extra-experimental-features = nix-command flakes'
 systemctl start nix-daemon.socket
 if [ ! -f flake.lock ]; then
-    nix flake lock --override-input devbox github:lpoirothattermann/nixos-orca-devbox/1.0.0 --output-lock-file flake.lock
+    nix flake lock --override-input devbox github:lpoirothattermann/nixos-orca-devbox/1.0.1 --output-lock-file flake.lock
 fi
 nixos-rebuild switch --no-update-lock-file --flake .#devbox
 ```
@@ -156,5 +158,5 @@ Avec une source personnalisée, `nix flake lock` crée son verrou initial. Aprè
 | `.orcad-stop-request` et `EROFS` au démarrage | Orca 1.4.301 sonde son dossier d’installation en lecture seule et peut journaliser ce message une fois. Le service accepte `systemctl --user stop orca-serve` et `systemctl --user restart orca-serve`. |
 | Appairage impossible | Vérifie l’adresse annoncée, le préfixe dans `host.nix` et les grants Tailscale. Relay nécessite la connexion Orca du LXC. En cas d’incompatibilité de protocole, vérifie les versions des deux côtés. |
 | Desktop affiche « This link grants mobile-only access » | Le lien collé provient d’un appairage Mobile. Sous `orca`, génère un lien Desktop avec `orca-ide pair --address ADRESSE` en utilisant une IPv4 joignable depuis l’ordinateur. |
-| Agent absent ou en attente | Lance `orca-ide agent installed` et `codex login status` comme `orca`. Une demande d’approbation se traite dans la session de l’agent. |
+| Agent absent ou en attente | Sous `orca`, lance `orca-ide agent installed`, puis vérifie la connexion de l’agent concerné avec `codex login status` ou `claude auth status`. Une demande d’approbation se traite dans la session de l’agent. |
 | Émulateur arrêté | Lance `emulator -accel-check` et `adb devices`. Vérifie le périphérique KVM dans `pct config CTID`, puis la RAM et le swap alloués. |

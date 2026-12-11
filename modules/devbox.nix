@@ -20,7 +20,7 @@ in {
     extraAgents = lib.mkOption {
       type = lib.types.listOf (lib.types.enum [ "claude-code" "opencode" ]);
       default = [ ];
-      description = "Agents facultatifs disponibles dans Orca.";
+      description = "Agents supplémentaires pour Orca. Les anciennes configurations peuvent encore mentionner claude-code, inclus par défaut.";
     };
     lanSubnet = lib.mkOption {
       type = lib.types.nullOr (lib.types.strMatching "[0-9.]+/[0-9]{1,2}");
@@ -64,10 +64,10 @@ in {
     };
     fonts.enableDefaultPackages = true;
     environment.systemPackages = with pkgs; [
-      packages.orca-server packages.codex packages.chrome-devtools
+      packages.orca-server packages.codex claude-code packages.chrome-devtools
       git openssh bitwarden-cli btop htop cmake python3 ripgrep lazygit lazydocker
       mise pnpm (lib.hiPrio nodeShims) google-chrome bubblewrap docker-compose
-    ] ++ map (agent: pkgs.${agent}) cfg.extraAgents;
+    ] ++ map (agent: pkgs.${agent}) (lib.remove "claude-code" cfg.extraAgents);
     environment.localBinInPath = true;
     system.activationScripts.orcaUpdate.text = ''
       (
@@ -108,6 +108,7 @@ in {
 
       Sous orca
         codex login --device-auth      Connecter Codex
+        claude auth login              Connecter Claude Code (facultatif)
         orca-ide pair                  Lien Desktop sur le LAN
         orca-ide pair --mobile         Lien et QR Mobile sur le LAN
         orca-ide auth login            Connecter le compte Orca pour Relay
@@ -121,7 +122,6 @@ in {
       "d /home/orca/.codex 0700 orca users -"
       "C /home/orca/.codex/AGENTS.md 0600 orca users - ${../assets/AGENTS.md}"
       "L /opt/google/chrome/chrome - - - - /run/current-system/sw/bin/google-chrome-stable"
-    ] ++ lib.optionals (builtins.elem "claude-code" cfg.extraAgents) [
       "d /home/orca/.claude 0700 orca users -"
       "d /home/orca/.claude/skills 0700 orca users -"
       "L /home/orca/.claude/skills/chrome-devtools-cli - - - - /etc/codex/skills/chrome-devtools-cli"

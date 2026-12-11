@@ -98,7 +98,7 @@ class InstallerTests(unittest.TestCase):
         self.assertIn("ip=192.168.1.77/24", config["network"])
         self.assertEqual(config["storage"], "local-lvm")
         self.assertEqual(config["template_store"], "local")
-        self.assertIn("Codex, Tailscale, LAN, OpenCode", output.getvalue())
+        self.assertIn("Codex, Claude Code, Tailscale, LAN, OpenCode", output.getvalue())
         self.assertEqual(config["agents"], ["opencode"])
         self.assertFalse(config["docker"])
 

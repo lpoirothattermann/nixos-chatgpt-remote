@@ -18,7 +18,7 @@ from contextlib import ExitStack
 from ipaddress import IPv4Address, IPv4Interface, IPv4Network
 from pathlib import Path
 
-RELEASE = "1.0.0"
+RELEASE = "1.0.1"
 SOURCE = "github:lpoirothattermann/nixos-orca-devbox"
 HYDRA = 356767104
 TEMPLATE_SHA256 = "f0df3387d8fa6fa88d9fa3f1bf86848ada2e108c3a8f2db191436deb5aa92183"
@@ -185,7 +185,7 @@ def configure(source, ui):
     options = {
         "LAN": "Accès à Orca depuis le sous-réseau privé",
         "Docker": "Socket Docker pour les agents (équivalent à root dans le LXC)",
-        "Claude Code": "Agent supplémentaire", "OpenCode": "Agent supplémentaire",
+        "OpenCode": "Agent supplémentaire",
     }
     enabled = {"LAN"}
     choices = {"Stockage": stores, "Stockage du modèle": templates, "Pont": bridges, "Android": android,
@@ -205,7 +205,7 @@ def configure(source, ui):
     def edit(field):
         nonlocal enabled
         if field == "Options Orca":
-            result = ui.checklist("Codex et Tailscale sont inclus. Espace coche une option, Entrée valide.", options, enabled)
+            result = ui.checklist("Codex, Claude Code et Tailscale sont inclus. Espace coche une option, Entrée valide.", options, enabled)
             if result is not None:
                 enabled = result
             return
@@ -234,7 +234,7 @@ def configure(source, ui):
         rows["Archive"] = settings["Archive"] or f"Modèle NixOS {HYDRA} depuis Hydra"
         if not templates or settings["Archive"]:
             del rows["Stockage du modèle"]
-        rows["Options Orca"] = ", ".join(["Codex", "Tailscale", *(key for key in options if key in enabled)])
+        rows["Options Orca"] = ", ".join(["Codex", "Claude Code", "Tailscale", *(key for key in options if key in enabled)])
         if mode == "Avancé":
             rows["Installer"] = "Créer et démarrer le conteneur"
             field = ui.menu(f"Nœud {node} · Sélectionne un réglage ou « Installer ».", rows, "Installer")
@@ -269,7 +269,7 @@ def configure(source, ui):
             return dict(ctid=ctid, storage=settings["Stockage"], android=ANDROID_MODES[settings["Android"]],
                         cores=int(settings["Cœurs"]), memory=int(settings["RAM (Mio)"]), disk=int(settings["Disque (Gio)"]),
                         network=network, lan="LAN" in enabled, docker="Docker" in enabled,
-                        agents=[pkg for name, pkg in (("Claude Code", "claude-code"), ("OpenCode", "opencode")) if name in enabled],
+                        agents=["opencode"] if "OpenCode" in enabled else [],
                         archive=settings["Archive"], template_store=settings["Stockage du modèle"], source=source)
         mode = "Avancé"
 
