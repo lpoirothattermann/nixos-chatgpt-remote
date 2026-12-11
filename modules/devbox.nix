@@ -46,7 +46,11 @@ in {
     };
     programs.nix-ld.enable = true;
     services.openssh.enable = false;
-    services.tailscale = { enable = true; interfaceName = "userspace-networking"; };
+    services.tailscale = {
+      enable = true;
+      interfaceName = "userspace-networking";
+      package = lib.mkDefault packages.tailscale;
+    };
     networking.nftables.enable = true;
     networking.firewall = {
       enable = true;

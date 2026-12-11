@@ -18,7 +18,7 @@
       };
       packages.${system} = {
         inherit (nixpkgs.legacyPackages.${system}.callPackage ./packages { })
-          orca-server codex chrome-devtools;
+          orca-server codex tailscale chrome-devtools;
         default = self.nixosConfigurations.devbox.config.system.build.toplevel;
       };
     };

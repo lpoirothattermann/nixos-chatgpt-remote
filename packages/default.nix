@@ -1,14 +1,15 @@
-{ fetchurl, runCommand, makeWrapper, nodejs_24, zstd }:
+{ lib, fetchurl, runCommand, makeWrapper, nodejs_24, tailscale, zstd }:
 let
-  orcaVersion = "1.4.301";
-  codexVersion = "0.175.0";
+  orcaVersion = "1.4.305";
+  codexVersion = "0.177.1";
+  tailscaleVersion = "1.106.4";
   devtoolsVersion = "1.16.0";
 in {
   # Les chemins relatifs du lanceur et des auxiliaires font partie de la distribution.
   orca-server = runCommand "orca-server-${orcaVersion}" {
     src = fetchurl {
       url = "https://github.com/stablyai/orca/releases/download/v${orcaVersion}/orca-server-linux-x64.tar.gz";
-      hash = "sha256-enTfreG/ptSm/SvXs9eiV//S4YqrO/CCgkyMKV6cMDE=";
+      hash = "sha256-KjgcnAYBxTHxZ6e3mwnmbxt7JTC7OwDBeuyhwM2nfjs=";
     };
   } ''
     mkdir -p "$out"
@@ -20,7 +21,7 @@ in {
     nativeBuildInputs = [ zstd ];
     src = fetchurl {
       url = "https://github.com/openai/codex/releases/download/rust-v${codexVersion}/codex-package-x86_64-unknown-linux-musl.tar.zst";
-      hash = "sha256-G+NMRDKckasL0p4hioA1JEvJdxLRrG5t1oWazzWsNJ0=";
+      hash = "sha256-HFeM2bcpZn0u/qQHisZHhgY+2SG7iS1GKtuKmasVdYc=";
     };
   } ''
     mkdir -p "$out"
@@ -28,6 +29,17 @@ in {
     test -x "$out/codex-resources/bwrap"
     "$out/bin/codex" --version | grep -Fx "codex-cli ${codexVersion}"
   '';
+
+  # Rétroportage de nixpkgs 753fca24 en attendant cette version sur le canal 26.11.
+  tailscale = if lib.versionAtLeast tailscale.version tailscaleVersion then tailscale else
+    tailscale.overrideAttrs (prev: {
+      version = tailscaleVersion;
+      src = prev.src.override {
+        tag = "v${tailscaleVersion}";
+        hash = "sha256-Mgi9NeM+U/Abkz1HCHg0vTrEOS4FJpASmJBGIvIVnPE=";
+      };
+      vendorHash = "sha256-NCb6McDN52eo4QAeLyMTg7U7pNPeX91yy85LGv9sNJA=";
+    });
 
   chrome-devtools = runCommand "chrome-devtools-${devtoolsVersion}" {
     nativeBuildInputs = [ makeWrapper ];

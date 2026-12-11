@@ -7,7 +7,7 @@ Orca Desktop ── LAN privé ou Tailscale ──┐
 Orca Mobile ── LAN, Tailscale ou Relay ──┴── LXC NixOS → Orca Server → Codex, Claude Code et outils
 ```
 
-La version 1.0.1 inclut l’archive Linux autonome d’Orca Server 1.4.301, Codex CLI 0.175.0 et le paquet Claude Code de Nixpkgs. Nix vérifie les archives et `nix-ld` permet de conserver le Node livré par Orca. Desktop gère les projets et les terminaux à distance. Mobile permet notamment de suivre les agents, d’envoyer des entrées au terminal et de consulter les fichiers et les diffs. [Distribution serveur Orca](https://github.com/stablyai/orca/releases/tag/v1.4.301) · [Fonctions mobiles](https://orca.dev/docs/mobile)
+La version 1.0.2 inclut l’archive Linux autonome d’Orca Server 1.4.305, Codex CLI 0.177.1, Tailscale 1.106.4 et le paquet Claude Code de Nixpkgs. Nix vérifie les archives et `nix-ld` permet de conserver le Node livré par Orca. Desktop gère les projets et les terminaux à distance. Mobile permet notamment de suivre les agents, d’envoyer des entrées au terminal et de consulter les fichiers et les diffs. [Distribution serveur Orca](https://github.com/stablyai/orca/releases/tag/v1.4.305) · [Fonctions mobiles](https://orca.dev/docs/mobile)
 
 ## Installer depuis Proxmox
 
@@ -19,7 +19,7 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/lpoirothattermann/nixos-
 
 Choisis **Par défaut** pour créer un LXC non privilégié avec le prochain CTID libre, DHCP, 4 cœurs, 8 Gio de RAM, 64 Gio de disque et l’accès depuis le LAN privé. Les deux modes incluent Codex, Claude Code et Tailscale. **Avancé** permet de choisir le pont, une IPv4 statique, les stockages, les ressources, l’accès Docker et le profil Android, ou d’ajouter OpenCode. L’émulateur est proposé sur un nœud équipé de KVM. Vérifie le récapitulatif puis confirme **Créer**.
 
-Le lanceur vérifie le SHA-256 de l’installateur. Proxmox télécharge le modèle NixOS sur le stockage de modèles (`vztmpl`) et vérifie son SHA-256, y compris si le fichier y est déjà présent. Le disque du LXC utilise un stockage acceptant les conteneurs. En mode avancé, **Archive** accepte aussi le chemin d’une copie locale du même modèle. Pour épingler le lanceur, remplace `main` par `1.0.1` dans la commande. Pour installer ton propre flake, passe `--source RÉFÉRENCE` à `python3 /root/installer-proxmox` sur le nœud. La source doit être accessible depuis le LXC. [Modèle NixOS utilisé](https://hydra.nixos.org/build/356767104)
+Le lanceur vérifie le SHA-256 de l’installateur. Proxmox télécharge le modèle NixOS sur le stockage de modèles (`vztmpl`) et vérifie son SHA-256, y compris si le fichier y est déjà présent. Le disque du LXC utilise un stockage acceptant les conteneurs. En mode avancé, **Archive** accepte aussi le chemin d’une copie locale du même modèle. Pour épingler le lanceur, remplace `main` par `1.0.2` dans la commande. Pour installer ton propre flake, passe `--source RÉFÉRENCE` à `python3 /root/installer-proxmox` sur le nœud. La source doit être accessible depuis le LXC. [Modèle NixOS utilisé](https://hydra.nixos.org/build/356767104)
 
 Une fois la création lancée, tu peux fermer le shell. L’installation continue dans un service transitoire systemd. La commande `journalctl -u …` affichée au départ permet de retrouver son journal. `Ctrl+C` annule la tentative et arrête le conteneur en cours de configuration.
 
@@ -138,14 +138,14 @@ Pour préparer un retour arrière, conserve une copie de `/etc/nixos/flake.lock`
 
 ## Dépannage
 
-**Reprendre dans un LXC conservé.** Consulte le journal de l’unité `orca-install-…` sur le nœud. Si nécessaire, démarre le LXC avec `pct start CTID`, puis ouvre-le avec `pct enter CTID`. Lorsque `/etc/nixos/flake.nix` et `host.nix` sont présents, corrige la cause signalée et utilise la configuration sur place. Pour l’installation officielle 1.0.1, lance ces commandes en root dans le LXC.
+**Reprendre dans un LXC conservé.** Consulte le journal de l’unité `orca-install-…` sur le nœud. Si nécessaire, démarre le LXC avec `pct start CTID`, puis ouvre-le avec `pct enter CTID`. Lorsque `/etc/nixos/flake.nix` et `host.nix` sont présents, corrige la cause signalée et utilise la configuration sur place. Pour l’installation officielle 1.0.2, lance ces commandes en root dans le LXC.
 
 ```sh
 cd /etc/nixos
 export NIX_CONFIG='extra-experimental-features = nix-command flakes'
 systemctl start nix-daemon.socket
 if [ ! -f flake.lock ]; then
-    nix flake lock --override-input devbox github:lpoirothattermann/nixos-orca-devbox/1.0.1 --output-lock-file flake.lock
+    nix flake lock --override-input devbox github:lpoirothattermann/nixos-orca-devbox/1.0.2 --output-lock-file flake.lock
 fi
 nixos-rebuild switch --no-update-lock-file --flake .#devbox
 ```
@@ -155,7 +155,7 @@ Avec une source personnalisée, `nix flake lock` crée son verrou initial. Aprè
 | Symptôme | Vérification |
 |---|---|
 | Serveur déconnecté | Sous `orca`, exporte `XDG_RUNTIME_DIR=/run/user/1000`, puis lance `systemctl --user status orca-serve`, `journalctl --user -u orca-serve -b` et `orca-ide status --json`. Après correction, utilise `systemctl --user restart orca-serve`. |
-| `.orcad-stop-request` et `EROFS` au démarrage | Orca 1.4.301 sonde son dossier d’installation en lecture seule et peut journaliser ce message une fois. Le service accepte `systemctl --user stop orca-serve` et `systemctl --user restart orca-serve`. |
+| `.orcad-stop-request` et `EROFS` au démarrage | Ce message signale une tentative d’écriture dans le dossier d’installation d’Orca, monté en lecture seule. Le service accepte `systemctl --user stop orca-serve` et `systemctl --user restart orca-serve`. |
 | Appairage impossible | Vérifie l’adresse annoncée, le préfixe dans `host.nix` et les grants Tailscale. Relay nécessite la connexion Orca du LXC. En cas d’incompatibilité de protocole, vérifie les versions des deux côtés. |
 | Desktop affiche « This link grants mobile-only access » | Le lien collé provient d’un appairage Mobile. Sous `orca`, génère un lien Desktop avec `orca-ide pair --address ADRESSE` en utilisant une IPv4 joignable depuis l’ordinateur. |
 | Agent absent ou en attente | Sous `orca`, lance `orca-ide agent installed`, puis vérifie la connexion de l’agent concerné avec `codex login status` ou `claude auth status`. Une demande d’approbation se traite dans la session de l’agent. |
